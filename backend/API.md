@@ -108,7 +108,7 @@ The body is the final workflow state:
 | `retries`      | integer          | Number of perspective generations, 1 to 3 |
 | `status`       | string           | `"success"` |
 
-Each `facts` entry is the verifier model's JSON reply. The model is asked for these keys, but they are not validated:
+Each `facts` entry keeps the verifier model's judgment, but `original_claim` and `source_link` are always copied from the search input. Generated values for those two fields are ignored. Other model-generated fields are not schema-validated; a reply that cannot be parsed as a JSON object is marked `Unverified`:
 
 | Field            | Type   | Description |
 |------------------|--------|-------------|
