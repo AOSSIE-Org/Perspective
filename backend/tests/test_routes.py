@@ -1,7 +1,11 @@
 """Tests for the HTTP API in main.py / app/routes/routes.py, with the scraper, pipeline and LLM calls faked."""
 
+import asyncio
+import threading
+
 import pytest
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
 
 from app.modules.langgraph_nodes.generate_perspective import PerspectiveOutput
 from app.routes import routes
@@ -128,3 +132,53 @@ def test_url_endpoints_reject_unsafe_urls_before_scraping(client, backend, path,
     assert response.status_code == HTTP_BAD_REQUEST
     assert response.json() == {"detail": detail}
     assert "scrape" not in backend
+
+
+@pytest.mark.parametrize("service", ["search_pinecone", "ask_llm"])
+def test_chat_allows_health_requests_while_waiting_for_services(
+    backend, monkeypatch, service
+):
+    released = threading.Event()
+    progressed = []
+
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        check_requested = asyncio.Event()
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as client:
+
+            async def check_health():
+                await check_requested.wait()
+                try:
+                    response = await client.get("/api/")
+                    assert response.status_code == HTTP_OK
+                    assert response.json() == {"message": "Perspective API is live!"}
+                finally:
+                    released.set()
+
+            def waiting_service(*args):
+                loop.call_soon_threadsafe(check_requested.set)
+                # The timeout only bounds the unfixed implementation's blocked loop.
+                progressed.append(released.wait(timeout=5))
+                return (
+                    backend["matches"]
+                    if service == "search_pinecone"
+                    else "Because of why."
+                )
+
+            monkeypatch.setattr(routes, service, waiting_service)
+            health = asyncio.create_task(check_health())
+            try:
+                response = await client.post("/api/chat", json={"message": "Why?"})
+                assert response.status_code == HTTP_OK
+                assert response.json() == {"answer": "Because of why."}
+            finally:
+                released.set()
+                check_requested.set()
+                await health
+
+    asyncio.run(exercise())
+    assert progressed == [True], (
+        f"The health request could not run while {service} was waiting"
+    )

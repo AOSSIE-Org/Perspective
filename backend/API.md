@@ -161,6 +161,8 @@ Errors: [400](#400-bad-request-unsafe-url) for an unsafe URL, [422](#422-unproce
 
 Embeds the message, retrieves the `RAG_TOP_K` (5) closest chunks from Pinecone, and asks `CHAT_MODEL` to answer using only that context. Retrieval is not filtered by article: it searches every analysis stored by `/api/process`.
 
+Embedding, Pinecone retrieval and the synchronous Groq call run in worker threads so other requests can proceed while chat waits for a response.
+
 ### Request body (`ChatQuery`)
 
 | Field     | Type   | Required | Description        |
