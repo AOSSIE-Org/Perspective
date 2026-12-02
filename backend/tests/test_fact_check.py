@@ -144,6 +144,26 @@ def test_does_not_verify_without_any_search_evidence(pipeline):
     assert seen["verified"] is None
 
 
+def test_returns_error_when_fact_verifier_fails(pipeline, monkeypatch):
+    config, _ = pipeline
+    config["claims_output"] = "1. The bridge cost 40 million dollars."
+
+    monkeypatch.setattr(
+        fact_check_utils,
+        "run_fact_verifier_sdk",
+        lambda search_results: {
+            "status": "error",
+            "error_from": "fact_verification",
+            "message": "Groq rate limit",
+        },
+    )
+
+    verifications, error = run_fact_check_pipeline(state())
+
+    assert verifications == []
+    assert error == "Groq rate limit"
+
+
 # --- LangGraph node wrapper ---------------------------------------------------------
 
 
