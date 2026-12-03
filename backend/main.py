@@ -73,7 +73,7 @@ async def validation_exception_handler(
     trace_id = uuid.uuid4().hex
 
     return JSONResponse(
-        status_code=422,
+        status_code=400,
         content={
             "error": "Request validation failed.",
             "code": "VALIDATION_ERROR",
@@ -104,17 +104,17 @@ async def general_exception_handler(
     )
 
 
-# Configure CORS middleware
-app.add_middleware(
-    CORSMiddleware,
+# Include API routes
+app.include_router(article_router, prefix="/api", tags=["Articles"])
+
+# Wrap the ASGI application so CORS is applied outside ServerErrorMiddleware.
+app = CORSMiddleware(
+    app=app,
     allow_origins=CORS_ALLOW_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Include API routes
-app.include_router(article_router, prefix="/api", tags=["Articles"])
 
 
 if __name__ == "__main__":

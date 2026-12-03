@@ -12,7 +12,6 @@ ARTICLE_URL = "https://news.example.com/story"
 SCRAPED = {"cleaned_text": "Article text long enough to analyse.", "keywords": ["article text"]}
 HTTP_OK = 200
 HTTP_BAD_REQUEST = 400
-HTTP_UNPROCESSABLE = 422
 
 
 @pytest.fixture
@@ -104,9 +103,17 @@ def test_chat_answers_from_the_retrieved_context(client, backend):
     ],
 )
 def test_chat_rejects_malformed_bodies(client, backend, body):
-    response = client.post("/api/chat", json=body)
+    response = client.post(
+        "/api/chat",
+        json=body,
+        headers={"Origin": "https://frontend.example"},
+    )
 
-    assert response.status_code == HTTP_UNPROCESSABLE
+    assert response.status_code == HTTP_BAD_REQUEST
+    assert response.headers["access-control-allow-origin"] in {
+        "https://frontend.example",
+        "*",
+    }
 
     data = response.json()
     assert data["error"] == "Request validation failed."
@@ -122,7 +129,7 @@ def test_chat_rejects_malformed_bodies(client, backend, body):
 def test_url_endpoints_reject_malformed_bodies(client, backend, path, body):
     response = client.post(path, json=body)
 
-    assert response.status_code == HTTP_UNPROCESSABLE
+    assert response.status_code == HTTP_BAD_REQUEST
 
     data = response.json()
     assert data["error"] == "Request validation failed."
@@ -136,8 +143,8 @@ def test_url_endpoints_reject_malformed_bodies(client, backend, path, body):
 @pytest.mark.parametrize(
     ("url", "expected_status", "detail"),
     [
-        ("ftp://news.example.com/story", HTTP_UNPROCESSABLE, None),
-        ("not a url", HTTP_UNPROCESSABLE, None),
+        ("ftp://news.example.com/story", HTTP_BAD_REQUEST, None),
+        ("not a url", HTTP_BAD_REQUEST, None),
         (
             "http://intranet.example.com/admin",
             HTTP_BAD_REQUEST,
@@ -161,18 +168,25 @@ def test_url_endpoints_reject_invalid_or_unsafe_urls(
     assert "scrape" not in backend
 
 
-def test_unexpected_internal_errors_are_sanitized(monkeypatch, resolve_hosts):
-    resolve_hosts({"news.example.com": [PUBLIC_IP]})
+def test_unexpected_internal_errors_are_sanitized(monkeypatch, backend):
+    scrape_calls = []
 
     def fail(*args, **kwargs):
+        scrape_calls.append(args)
         raise RuntimeError("Sensitive internal details")
 
     monkeypatch.setattr(routes, "run_scraper_pipeline", fail)
 
     client = TestClient(app, raise_server_exceptions=False)
-    response = client.post("/api/bias", json={"url": ARTICLE_URL})
+    response = client.post(
+        "/api/bias",
+        json={"url": ARTICLE_URL},
+        headers={"Origin": "https://frontend.example"},
+    )
 
     assert response.status_code == 500
+    assert response.headers["access-control-allow-origin"] in {"https://frontend.example", "*"}
+    assert scrape_calls == [(ARTICLE_URL,)]
 
     data = response.json()
     assert data["error"] == "An unexpected internal server error occurred."
