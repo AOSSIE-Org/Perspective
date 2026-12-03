@@ -24,21 +24,87 @@ from dotenv import load_dotenv
 # Load environment variables from .env file
 load_dotenv()
 
-from fastapi import FastAPI
-from app.routes.routes import router as article_router
+import os
+import uuid
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.routes.routes import router as article_router
 from app.logging.logging_config import setup_logger
 from app.config import CORS_ALLOW_ORIGINS, DEFAULT_PORT, SERVER_HOST
-    
-# Setup logger for this module
+
+# Setup logger
 logger = setup_logger(__name__)
 
 app = FastAPI(
     title="Perspective API",
     version="1.0.0",
-    description=("An API to generate alternative perspectives on biased articles"),
+    description="An API to generate alternative perspectives on biased articles",
 )
 
+
+# 1. Handle HTTP exceptions
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(
+    request: Request, exc: StarletteHTTPException
+):
+    trace_id = uuid.uuid4().hex
+
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": str(exc.detail),
+            "code": "HTTP_ERROR",
+            "trace_id": trace_id,
+        },
+        headers=exc.headers,
+    )
+
+
+# 2. Handle request validation errors
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(
+    request: Request, exc: RequestValidationError
+):
+    trace_id = uuid.uuid4().hex
+
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": "Request validation failed.",
+            "code": "VALIDATION_ERROR",
+            "trace_id": trace_id,
+        },
+    )
+
+
+# 3. Handle unexpected server errors
+@app.exception_handler(Exception)
+async def general_exception_handler(
+    request: Request, exc: Exception
+):
+    trace_id = uuid.uuid4().hex
+
+    logger.exception(
+        "Unhandled exception occurred. Trace ID: %s",
+        trace_id,
+    )
+
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": "An unexpected internal server error occurred.",
+            "code": "INTERNAL_SERVER_ERROR",
+            "trace_id": trace_id,
+        },
+    )
+
+
+# Configure CORS middleware
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ALLOW_ORIGINS,
@@ -47,12 +113,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# Include API routes
 app.include_router(article_router, prefix="/api", tags=["Articles"])
+
 
 if __name__ == "__main__":
     import uvicorn
-    import os
 
     port = int(os.environ.get("PORT", DEFAULT_PORT))
-    logger.info(f" Server is running on http://localhost:{port}")
+
+    port = int(os.environ.get("PORT", DEFAULT_PORT))
+    logger.info(f"Server is running on http://localhost:{port}")
     uvicorn.run(app, host=SERVER_HOST, port=port)
