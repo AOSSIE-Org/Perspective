@@ -114,7 +114,6 @@ def test_chat_rejects_malformed_bodies(client, backend, body):
     assert data["trace_id"]
 
 
-
 @pytest.mark.parametrize("path", ["/api/bias", "/api/process"])
 @pytest.mark.parametrize(
     "body",
@@ -162,7 +161,9 @@ def test_url_endpoints_reject_invalid_or_unsafe_urls(
     assert "scrape" not in backend
 
 
-def test_unexpected_internal_errors_are_sanitized(monkeypatch):
+def test_unexpected_internal_errors_are_sanitized(monkeypatch, resolve_hosts):
+    resolve_hosts({"news.example.com": [PUBLIC_IP]})
+
     def fail(*args, **kwargs):
         raise RuntimeError("Sensitive internal details")
 
