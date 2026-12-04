@@ -108,6 +108,32 @@ def test_an_analysis_without_facts_yields_only_the_perspective_chunk():
     assert [c["metadata"]["type"] for c in chunks] == ["counter-perspective"]
 
 
+def test_accepts_a_dictionary_perspective():
+    data = make_analysis(facts=[])
+    data["perspective"] = {
+        "perspective": "Public transport still needs long-term funding.",
+        "reasoning": "The approved budget covers only the current year.",
+    }
+
+    [chunk] = chunk_rag_data(data)
+
+    assert chunk["text"] == "Public transport still needs long-term funding."
+    assert chunk["metadata"]["reasoning"] == "The approved budget covers only the current year."
+
+
+@pytest.mark.parametrize("field", ["perspective", "reasoning"])
+def test_rejects_non_string_perspective_values(field):
+    data = make_analysis(facts=[])
+    data["perspective"] = {
+        "perspective": "Public transport still needs long-term funding.",
+        "reasoning": "The approved budget covers only the current year.",
+    }
+    data["perspective"][field] = None
+
+    with pytest.raises(ValueError, match="Perspective object missing required fields"):
+        chunk_rag_data(data)
+
+
 @pytest.mark.parametrize("missing", ["cleaned_text", "perspective", "facts"])
 def test_rejects_analysis_missing_a_required_field(missing):
     data = make_analysis()
