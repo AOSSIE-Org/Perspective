@@ -48,8 +48,8 @@ def chunk_rag_data(data):
 
         if not (
             isinstance(perspective_data, dict)
-            and "perspective" in perspective_data
-            and "reasoning" in perspective_data
+            and isinstance(perspective_data.get("perspective"), str)
+            and isinstance(perspective_data.get("reasoning"), str)
         ):
             raise ValueError("Perspective object missing required fields")
 
