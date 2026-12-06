@@ -14,9 +14,9 @@ Functions:
         Extracts relevant fields (explanation or reasoning) from document
         metadata and combines them into a single context string.
 
-    ask_llm(question: str, docs: list[dict]) -> str:
-        Builds context from the provided documents, sends it along with the
-        question to the LLM, and returns the model's answer.
+    ask_llm(question, docs, *, require_evidence=False):
+        Builds context and returns the model's answer. When evidence is required,
+        an empty context returns a fallback before calling the model.
 
 Environment Variables:
     GROQ_API_KEY (str): API key for authenticating with Groq.
@@ -36,15 +36,23 @@ load_dotenv()
 client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 
 
+def _evidence_text(metadata):
+    if isinstance(metadata, dict):
+        for field in ("explanation", "reasoning"):
+            text = metadata.get(field)
+            if isinstance(text, str) and text.strip():
+                return text
+    return ""
+
+
 def build_context(docs):
-    return "\n".join(
-        f"{m['metadata'].get('explanation') or m['metadata'].get('reasoning', '')}"
-        for m in docs
-    )
+    return "\n".join(_evidence_text(doc.get("metadata")) for doc in docs)
 
 
-def ask_llm(question, docs):
+def ask_llm(question, docs, *, require_evidence: bool = False):
     context = build_context(docs)
+    if require_evidence and not context.strip():
+        return "I couldn't find enough evidence to answer about this article."
     logger.debug(f"Generated context for LLM:\n{context}")
     prompt = f"""You are an assistant that answers based on context.
 
