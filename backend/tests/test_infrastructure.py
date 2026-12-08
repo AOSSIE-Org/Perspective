@@ -189,7 +189,7 @@ def test_vector_store_connects_to_an_existing_index(pinecone_client, fresh_modul
         "init": ["test-pinecone-key"],
         "create_index": [],
         "index": [PINECONE_INDEX_NAME],
-        "describe": [],
+        "describe": [PINECONE_INDEX_NAME],
     }
 
 
@@ -230,6 +230,32 @@ def test_vector_store_gives_up_when_a_created_index_never_becomes_ready(monkeypa
 
     with pytest.raises(RuntimeError, match="still not ready"):
         module.get_index()
+
+
+def test_vector_store_waits_again_for_an_index_left_unready_by_an_earlier_call(
+    monkeypatch, pinecone_client, fresh_module
+):
+    config, calls, index = pinecone_client
+    config["has_index"] = False
+    config["ready"] = False
+
+    module = fresh_module("app.db.vector_store")
+    monkeypatch.setattr(module, "PINECONE_INDEX_READY_TIMEOUT_SECONDS", 0)
+    monkeypatch.setattr(module, "PINECONE_INDEX_READY_POLL_SECONDS", 0)
+
+    with pytest.raises(RuntimeError, match="still not ready"):
+        module.get_index()
+
+    # The index now exists but is still provisioning: the next call must not
+    # cache a handle to it.
+    config["has_index"] = True
+    with pytest.raises(RuntimeError, match="still not ready"):
+        module.get_index()
+    assert calls["index"] == []
+
+    config["ready"] = True
+    assert module.get_index() is index
+    assert len(calls["create_index"]) == 1
 
 
 def test_vector_store_requires_an_api_key(monkeypatch, pinecone_client, fresh_module):

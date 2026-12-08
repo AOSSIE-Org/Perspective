@@ -87,9 +87,11 @@ def _connect_index():
                 metric=PINECONE_METRIC,
                 spec=ServerlessSpec(cloud=PINECONE_CLOUD, region=PINECONE_REGION),
             )
-            _wait_until_ready(pc)
         else:
             logger.info(f"Index '{PINECONE_INDEX_NAME}' already exists")
+        # An existing index can still be provisioning, for example when an
+        # earlier call created it and timed out waiting, so it is checked too.
+        _wait_until_ready(pc)
     except Exception as e:
         raise RuntimeError(
             f"Error occured while preparing the index {PINECONE_INDEX_NAME}:{e}"
@@ -105,7 +107,7 @@ def _connect_index():
 
 def _wait_until_ready(pc) -> None:
     """
-    Wait for a newly created index to finish provisioning, up to a deadline.
+    Wait for the index to finish provisioning, up to a deadline.
 
     Serverless indexes accept writes only once ready, and the SDK reports
     readiness through describe_index; an SDK that exposes no ready flag is

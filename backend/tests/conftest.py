@@ -104,6 +104,9 @@ class FakePinecone:
     def create_index(self, *args, **kwargs):
         pass
 
+    def describe_index(self, name):
+        return types.SimpleNamespace(status=types.SimpleNamespace(ready=True))
+
     def Index(self, name):
         return FAKE_INDEX
 
