@@ -215,6 +215,9 @@ def test_vector_store_creates_the_index_when_it_is_missing(pinecone_client, fres
     assert created["dimension"] == PINECONE_DIMENSIONS
     assert created["metric"] == PINECONE_METRIC
     assert (created["spec"].cloud, created["spec"].region) == (PINECONE_CLOUD, PINECONE_REGION)
+    # The SDK waits forever by default (timeout=None); -1 returns at once so
+    # the bounded readiness wait below is the one that applies.
+    assert created["timeout"] == -1
     # A freshly created index is only used after it reports ready.
     assert calls["describe"] == [PINECONE_INDEX_NAME]
 

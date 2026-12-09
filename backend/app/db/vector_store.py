@@ -86,6 +86,9 @@ def _connect_index():
                 dimension=PINECONE_DIMENSIONS,
                 metric=PINECONE_METRIC,
                 spec=ServerlessSpec(cloud=PINECONE_CLOUD, region=PINECONE_REGION),
+                # The SDK's default (None) polls until ready with no limit;
+                # -1 returns at once and _wait_until_ready applies the deadline.
+                timeout=-1,
             )
         else:
             logger.info(f"Index '{PINECONE_INDEX_NAME}' already exists")
