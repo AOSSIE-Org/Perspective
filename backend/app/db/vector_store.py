@@ -119,6 +119,15 @@ def _wait_until_ready(pc) -> None:
     deadline = time.monotonic() + PINECONE_INDEX_READY_TIMEOUT_SECONDS
     while True:
         status = getattr(pc.describe_index(PINECONE_INDEX_NAME), "status", None)
+        # create_index(timeout=-1) skips the SDK's own check for this state,
+        # and a failed index never becomes ready, so stop instead of waiting.
+        state = getattr(
+            status, "state", status.get("state") if isinstance(status, dict) else None
+        )
+        if state == "InitializationFailed":
+            raise RuntimeError(
+                f"Index {PINECONE_INDEX_NAME} failed to initialize (state {state})"
+            )
         ready = getattr(
             status, "ready", status.get("ready") if isinstance(status, dict) else True
         )

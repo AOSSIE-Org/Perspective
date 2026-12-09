@@ -132,6 +132,7 @@ def pinecone_client(monkeypatch):
         "index_error": None,
         "prepare_error": None,
         "ready": True,
+        "state": "Ready",
     }
     index = object()
 
@@ -154,7 +155,7 @@ def pinecone_client(monkeypatch):
         def describe_index(self, name):
             calls["describe"].append(name)
             return types.SimpleNamespace(
-                status=types.SimpleNamespace(ready=config["ready"])
+                status=types.SimpleNamespace(ready=config["ready"], state=config["state"])
             )
 
         def Index(self, name):
@@ -233,6 +234,23 @@ def test_vector_store_gives_up_when_a_created_index_never_becomes_ready(monkeypa
 
     with pytest.raises(RuntimeError, match="still not ready"):
         module.get_index()
+
+
+def test_vector_store_stops_waiting_when_the_index_fails_to_initialize(monkeypatch, pinecone_client, fresh_module):
+    config, calls, _ = pinecone_client
+    config["has_index"] = False
+    config["ready"] = False
+    config["state"] = "InitializationFailed"
+
+    module = fresh_module("app.db.vector_store")
+    # A long deadline: the failed state must end the wait, not the timeout.
+    monkeypatch.setattr(module, "PINECONE_INDEX_READY_TIMEOUT_SECONDS", 3600)
+    monkeypatch.setattr(module, "PINECONE_INDEX_READY_POLL_SECONDS", 0)
+
+    with pytest.raises(RuntimeError, match="InitializationFailed"):
+        module.get_index()
+    assert calls["describe"] == [PINECONE_INDEX_NAME]
+    assert calls["index"] == []
 
 
 def test_vector_store_waits_again_for_an_index_left_unready_by_an_earlier_call(
