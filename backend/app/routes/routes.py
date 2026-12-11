@@ -89,8 +89,16 @@ async def run_pipelines(request: URlRequest):
 @router.post("/chat")
 async def answer_query(request: ChatQuery):
     query = request.message
-    results = search_pinecone(query)
-    answer = ask_llm(query, results)
+    try:
+        results = await asyncio.to_thread(search_pinecone, query)
+    except (ValueError, RuntimeError) as e:
+        # Pinecone connects on first use, so a missing key or an unreachable
+        # index shows up here; keep its details in the log, not the response.
+        logger.error(f"Chat search failed: {e}")
+        raise HTTPException(
+            status_code=503, detail="Chat is unavailable right now. Please try again later."
+        ) from e
+    answer = await asyncio.to_thread(ask_llm, query, results)
     logger.info(f"Chat answer generated: {answer}")
 
     return {"answer": answer}
