@@ -3,6 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app.db.vector_store import VectorStoreUnavailableError
 from app.modules.langgraph_nodes.generate_perspective import PerspectiveOutput
 from app.routes import routes
 from main import app
@@ -13,6 +14,7 @@ SCRAPED = {"cleaned_text": "Article text long enough to analyse.", "keywords": [
 HTTP_OK = 200
 HTTP_BAD_REQUEST = 400
 HTTP_UNPROCESSABLE = 422
+HTTP_SERVICE_UNAVAILABLE = 503
 
 
 @pytest.fixture
@@ -91,6 +93,39 @@ def test_chat_answers_from_the_retrieved_context(client, backend):
     assert response.json() == {"answer": "Because of why."}
     assert backend["search"] == ("Why?",)
     assert backend["ask"] == ("Why?", backend["matches"])
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        VectorStoreUnavailableError("PINECONE_API_KEY environment variable is required"),
+        VectorStoreUnavailableError("Error occured while preparing the index perspective:timeout"),
+    ],
+)
+def test_chat_returns_503_when_the_vector_store_is_unavailable(client, backend, monkeypatch, error):
+    def fail(query):
+        raise error
+
+    monkeypatch.setattr(routes, "search_pinecone", fail)
+
+    response = client.post("/api/chat", json={"message": "Why?"})
+
+    assert response.status_code == HTTP_SERVICE_UNAVAILABLE
+    assert response.json() == {"detail": "Chat is unavailable right now. Please try again later."}
+    assert "ask" not in backend
+
+
+@pytest.mark.parametrize("error", [ValueError("bad embedding input"), RuntimeError("query failed")])
+def test_chat_does_not_report_other_search_errors_as_unavailable(backend, monkeypatch, error):
+    def fail(query):
+        raise error
+
+    monkeypatch.setattr(routes, "search_pinecone", fail)
+
+    response = TestClient(app, raise_server_exceptions=False).post("/api/chat", json={"message": "Why?"})
+
+    assert response.status_code != HTTP_SERVICE_UNAVAILABLE
+    assert "ask" not in backend
 
 
 @pytest.mark.parametrize("path", ["/api/bias", "/api/process"])
