@@ -45,6 +45,9 @@ NON_PUBLIC_NETWORKS = [
     "224.0.0.0/4",  # multicast
     "240.0.0.0/4",  # reserved
     "::1/128",  # IPv6 loopback
+    "::/96",  # IPv4-compatible IPv6 (deprecated, RFC 4291)
+    "64:ff9b::/96",  # NAT64 well-known prefix (RFC 6052)
+    "::ffff:0:0:0/96",  # SIIT IPv4-translated (RFC 2765)
     "2001:db8::/32",  # IPv6 documentation
     "fc00::/7",  # IPv6 unique local
     "fe80::/10",  # IPv6 link-local
@@ -52,7 +55,7 @@ NON_PUBLIC_NETWORKS = [
 ]
 
 non_public_ips = st.one_of(*[st.ip_addresses(network=net) for net in NON_PUBLIC_NETWORKS]).map(str)
-public_ips = st.ip_addresses().filter(lambda ip: ip.is_global and not ip.is_multicast).map(str)
+public_ips = st.ip_addresses().filter(lambda ip: ip.is_global and not ip.is_multicast and not ip.is_reserved).map(str)
 
 # One representative address inside each newly covered range, and its public neighbours just outside it.
 # These are fixed cases, so acceptance does not rest only on the is_global-based strategy above.
@@ -66,6 +69,9 @@ RESERVED_EXAMPLES = [
     "239.255.255.250",
     "2001:db8::1",
     "ff02::1",
+    "::127.0.0.1",
+    "64:ff9b::169.254.169.254",
+    "::ffff:0:127.0.0.1",
 ]
 ADJACENT_PUBLIC_EXAMPLES = [
     "192.0.3.1",
