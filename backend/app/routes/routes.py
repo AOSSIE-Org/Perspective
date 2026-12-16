@@ -37,6 +37,7 @@ from app.modules.pipeline import run_scraper_pipeline
 from app.modules.pipeline import run_langgraph_workflow
 from app.modules.bias_detection.check_bias import check_bias
 from app.modules.chat.get_rag_data import search_pinecone
+from app.db.vector_store import VectorStoreUnavailableError
 from app.modules.chat.llm_processing import ask_llm
 from app.logging.logging_config import setup_logger
 import asyncio
@@ -91,10 +92,11 @@ async def answer_query(request: ChatQuery):
     query = request.message
     try:
         results = await asyncio.to_thread(search_pinecone, query)
-    except (ValueError, RuntimeError) as e:
+    except VectorStoreUnavailableError as e:
         # Pinecone connects on first use, so a missing key or an unreachable
         # index shows up here; keep its details in the log, not the response.
-        logger.error(f"Chat search failed: {e}")
+        # Other errors (embedding, query) are not an outage and propagate.
+        logger.exception("Chat search failed")
         raise HTTPException(
             status_code=503, detail="Chat is unavailable right now. Please try again later."
         ) from e

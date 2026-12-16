@@ -20,8 +20,9 @@ The index name, dimensions, metric, cloud, region and readiness timeouts
 come from app.config.
 
 Raises:
-    ValueError: If `PINECONE_API_KEY` is not set when a connection is requested.
-    RuntimeError: If Pinecone initialization or index connection fails.
+    VectorStoreUnavailableError: If `PINECONE_API_KEY` is not set when a
+        connection is requested, or if Pinecone initialization or index
+        connection fails.
 """
 
 import os
@@ -44,6 +45,18 @@ logger = setup_logger(__name__)
 
 # Load environment variables from .env file
 load_dotenv()
+
+
+
+class VectorStoreUnavailableError(ValueError, RuntimeError):
+    """
+    Pinecone could not be reached: the key is missing or connecting failed.
+
+    It subclasses ValueError (raised before for a missing key) and
+    RuntimeError (raised before for a failed connection) so existing callers
+    keep catching it; new callers can catch only this type.
+    """
+
 
 _index = None
 # Sync callers can reach get_index() concurrently through the threadpool;
@@ -71,11 +84,11 @@ def _connect_index():
     """Open the client, ensure the index exists and return a handle to it."""
     api_key = os.getenv("PINECONE_API_KEY")
     if not api_key:
-        raise ValueError("PINECONE_API_KEY environment variable is required")
+        raise VectorStoreUnavailableError("PINECONE_API_KEY environment variable is required")
     try:
         pc = Pinecone(api_key=api_key)
     except Exception as e:
-        raise RuntimeError(f"Error occured while intialising pinecone client:{e}")
+        raise VectorStoreUnavailableError(f"Error occured while intialising pinecone client:{e}")
 
     try:
         # Create index if it doesn't exist
@@ -96,14 +109,14 @@ def _connect_index():
         # earlier call created it and timed out waiting, so it is checked too.
         _wait_until_ready(pc)
     except Exception as e:
-        raise RuntimeError(
+        raise VectorStoreUnavailableError(
             f"Error occured while preparing the index {PINECONE_INDEX_NAME}:{e}"
         )
 
     try:
         return pc.Index(PINECONE_INDEX_NAME)
     except Exception as e:
-        raise RuntimeError(
+        raise VectorStoreUnavailableError(
             f"Error occured while connecting to the index {PINECONE_INDEX_NAME}:{e}"
         )
 
