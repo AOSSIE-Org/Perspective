@@ -43,18 +43,32 @@ class UnsafeURLError(ValueError):
     """The URL is malformed, not http(s), or points at a non-public address."""
 
 
+def _is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    """Return True only for routable, non-reserved public unicast addresses.
+
+    Python marks multicast ranges (224.0.0.0/4, ff00::/8) and IETF-reserved IPv6
+    transition prefixes (::/96, 64:ff9b::/96 NAT64, ::ffff:0:0:0/96 SIIT) as
+    ``is_global``, so ``is_multicast`` and ``is_reserved`` are rejected explicitly.
+    """
+    return address.is_global and not address.is_multicast and not address.is_reserved
+
+
 def validate_public_url(url: str) -> str:
+    if not isinstance(url, str) or any(ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        raise UnsafeURLError("Only http and https URLs are allowed.")
     parts = urlsplit(url)
     if parts.scheme.lower() not in ALLOWED_SCHEMES or not parts.hostname:
         raise UnsafeURLError("Only http and https URLs are allowed.")
     try:
-        port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
+        raw_port = parts.port
+        if raw_port == 0:
+            raise ValueError("Port 0 is not allowed.")
+        port = raw_port or (443 if parts.scheme.lower() == "https" else 80)
         infos = socket.getaddrinfo(parts.hostname, port, proto=socket.IPPROTO_TCP)
     except (ValueError, socket.gaierror) as e:
         raise UnsafeURLError("The URL's host could not be resolved.") from e
     addresses = [ipaddress.ip_address(info[4][0].split("%", 1)[0]) for info in infos]
-    # Python counts multicast ranges (224.0.0.0/4, ff00::/8) as global, so they are rejected explicitly
-    if not addresses or any(not address.is_global or address.is_multicast for address in addresses):
+    if not addresses or any(not _is_public_address(address) for address in addresses):
         raise UnsafeURLError("The URL points to a private or reserved address.")
     return str(addresses[0])
 
@@ -95,17 +109,32 @@ def pin_to_address(url: str, address: str) -> tuple[str, str]:
 def fetch_public_html(url: str, headers: dict | None = None) -> str:
     deadline = time.monotonic() + FETCH_TOTAL_TIMEOUT_SECONDS
     current = url
+    base_headers = {k: v for k, v in (headers or {}).items() if k.lower() != "host"}
     with requests.Session() as session:
-        for _ in range(FETCH_MAX_REDIRECTS + 1):
+        # Ignore environment proxies and .netrc so requests never bypasses IP pinning or leaks credentials.
+        session.trust_env = False
+        for hop in range(FETCH_MAX_REDIRECTS + 1):
+            if hop == 0:
+                hop_timeout = FETCH_TIMEOUT_SECONDS
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise requests.RequestException("Download took too long.")
+                hop_timeout = min(FETCH_TIMEOUT_SECONDS, remaining)
+
             address = validate_public_url(current)
             pinned_url, host_header = pin_to_address(current, address)
             parts = urlsplit(pinned_url)
             if parts.scheme.lower() == "https":
-                session.mount(f"https://{parts.netloc}/", PinnedHostAdapter(urlsplit(current).hostname))
+                prefix = f"https://{parts.netloc}/"
+                previous_adapter = session.adapters.get(prefix)
+                if isinstance(previous_adapter, PinnedHostAdapter):
+                    previous_adapter.close()
+                session.mount(prefix, PinnedHostAdapter(urlsplit(current).hostname))
             with session.get(
                 pinned_url,
-                headers={**(headers or {}), "Host": host_header},
-                timeout=FETCH_TIMEOUT_SECONDS,
+                headers={**base_headers, "Host": host_header},
+                timeout=hop_timeout,
                 allow_redirects=False,
                 stream=True,
             ) as res:
@@ -116,14 +145,16 @@ def fetch_public_html(url: str, headers: dict | None = None) -> str:
                     current = urljoin(current, location)
                     continue
                 res.raise_for_status()
-                body = b""
+                chunks: list[bytes] = []
+                total_bytes = 0
                 for chunk in res.iter_content(chunk_size=FETCH_CHUNK_BYTES):
-                    body += chunk
-                    if len(body) > FETCH_MAX_BYTES:
+                    chunks.append(chunk)
+                    total_bytes += len(chunk)
+                    if total_bytes > FETCH_MAX_BYTES:
                         raise requests.RequestException("Response is too large.")
                     if time.monotonic() > deadline:
                         raise requests.RequestException("Download took too long.")
-                return _decode(body, res)
+                return _decode(b"".join(chunks), res)
     raise requests.RequestException("Too many redirects.")
 
 

@@ -83,6 +83,11 @@ def test_rejects_non_http_urls_without_resolving_them(resolve_hosts, url):
         "fe80::1%eth0",  # IPv6 link-local with a zone index
         "fc00::1",  # IPv6 unique local
         "::ffff:127.0.0.1",  # IPv4-mapped loopback
+        "::127.0.0.1",  # IPv4-compatible loopback (RFC 4291)
+        "::169.254.169.254",  # IPv4-compatible cloud metadata
+        "64:ff9b::127.0.0.1",  # NAT64 well-known prefix embedding loopback (RFC 6052)
+        "64:ff9b::169.254.169.254",  # NAT64 well-known prefix embedding cloud metadata
+        "::ffff:0:127.0.0.1",  # SIIT IPv4-translated loopback (RFC 2765)
     ],
 )
 def test_rejects_hosts_that_resolve_to_non_public_addresses(resolve_hosts, address):
@@ -385,3 +390,75 @@ def test_falls_back_to_latin1_for_undeclared_non_utf8_bodies(resolve_hosts, fake
     fake_get(FakeResponse(body="café".encode("latin-1"), headers={"Content-Type": "text/html"}))
 
     assert fetch_public_html("https://example.com/") == "café"
+
+
+@pytest.mark.parametrize("bad_url", ["http://example.com/a\r\nX-Test: 1", "https://example.com/\x00"])
+def test_rejects_urls_containing_control_characters(resolve_hosts, bad_url):
+    lookups = resolve_hosts({"example.com": [PUBLIC_IP]})
+
+    with pytest.raises(UnsafeURLError, match="Only http and https"):
+        validate_public_url(bad_url)
+
+    assert lookups == []
+
+
+def test_rejects_port_zero(resolve_hosts):
+    lookups = resolve_hosts({"example.com": [PUBLIC_IP]})
+
+    with pytest.raises(UnsafeURLError, match="could not be resolved"):
+        validate_public_url("http://example.com:0/article")
+
+    assert lookups == []
+
+
+def test_disables_trust_env_and_deduplicates_lowercase_host_header(resolve_hosts, monkeypatch):
+    resolve_hosts({"example.com": [PUBLIC_IP]})
+    observed = {}
+
+    def fake_session_get(session, url, **kwargs):
+        observed["trust_env"] = session.trust_env
+        observed["headers"] = kwargs["headers"]
+        return FakeResponse(body=b"ok")
+
+    monkeypatch.setattr(safe_fetch.requests.Session, "get", fake_session_get)
+
+    assert fetch_public_html("https://example.com/a", headers={"host": "spoofed.example", "User-Agent": "ua"}) == "ok"
+    assert observed["trust_env"] is False
+    assert observed["headers"] == {"User-Agent": "ua", "Host": "example.com"}
+
+
+def test_enforces_total_deadline_and_clamps_timeout_across_redirect_hops(resolve_hosts, fake_get, monkeypatch):
+    resolve_hosts({"example.com": [PUBLIC_IP]})
+    # Hop 0 starts at t=0.0 (deadline=30.0); hop 1 runs at t=27.0 (remaining=3.0 -> timeout clamped to 3.0);
+    # hop 2 runs at t=31.0 (remaining=-1.0 -> aborted before issuing request).
+    clock = iter([0.0, FETCH_TOTAL_TIMEOUT_SECONDS - 3.0, FETCH_TOTAL_TIMEOUT_SECONDS + 1.0])
+    monkeypatch.setattr(safe_fetch.time, "monotonic", lambda: next(clock))
+    calls = fake_get(
+        FakeResponse(status=HTTP_FOUND, headers={"Location": "/hop-1"}),
+        FakeResponse(status=HTTP_FOUND, headers={"Location": "/hop-2"}),
+        FakeResponse(body=b"unreachable"),
+    )
+
+    with pytest.raises(requests.RequestException, match="took too long"):
+        fetch_public_html("https://example.com/start")
+
+    assert [c["timeout"] for c in calls] == [FETCH_TIMEOUT_SECONDS, 3.0]
+
+
+def test_closes_replaced_pinned_adapter_on_same_ip_https_redirect(resolve_hosts, fake_get, monkeypatch):
+    resolve_hosts({"example.com": [PUBLIC_IP], "cdn.example.org": [PUBLIC_IP]})
+    closed_hosts = []
+    orig_close = PinnedHostAdapter.close
+
+    def track_close(self):
+        closed_hosts.append(self.hostname)
+        return orig_close(self)
+
+    monkeypatch.setattr(PinnedHostAdapter, "close", track_close)
+    fake_get(
+        FakeResponse(status=HTTP_FOUND, headers={"Location": "https://cdn.example.org/final"}),
+        FakeResponse(body=b"ok"),
+    )
+
+    assert fetch_public_html("https://example.com/start") == "ok"
+    assert "example.com" in closed_hosts
