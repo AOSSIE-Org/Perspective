@@ -35,14 +35,17 @@
     - [5. Real-Time Analysis](#5-real-time-analysis)
   - [Data Flow \& Security](#data-flow--security)
   - [Setup \& Deployment](#setup--deployment)
+    - [Prerequisites](#prerequisites)
     - [Frontend Setup](#frontend-setup)
     - [Backend Setup](#backend-setup)
     - [Backend API Reference](#backend-api-reference)
     - [Testing](#testing)
     - [Building & Deploying the Frontend](#building--deploying-the-frontend)
+    - [Code Style \& Architecture](#code-style--architecture)
   - [Architecture Diagram](#architecture-diagram)
   - [Expected Outcomes](#expected-outcomes)
   - [Required Skills](#required-skills)
+  - [Contributing](#contributing)
 
 ---
 
@@ -148,6 +151,11 @@ sequenceDiagram
 
 ## Setup & Deployment
 
+### Prerequisites
+- **Node.js**: `v22` or higher (matches CI)
+- **Python**: `3.13` or higher
+- **uv**: Python package manager ([https://docs.astral.sh/uv/](https://docs.astral.sh/uv/))
+
 ### Frontend Setup
 
 *Setup environment variables (optional):*
@@ -162,6 +170,7 @@ cd frontend
 npm install
 npm run dev
 ```
+Open [http://localhost:3000](http://localhost:3000) to view the application.
 
 ### Backend Setup
 
@@ -188,12 +197,25 @@ cd backend
 uv sync # Creating virtual environment at: .venv
 uv run main.py #Runs the backend server
 ```
+The FastAPI backend runs on [http://localhost:8000](http://localhost:8000).
 
 ### Backend API Reference
 
 Every backend endpoint (`GET /api/`, `POST /api/bias`, `POST /api/process`, `POST /api/chat`) is documented in [`backend/API.md`](backend/API.md): request and response bodies with examples, error responses, limits and timeouts, and the environment variables the server needs.
 
 ### Testing
+
+All new functionality, in the frontend and the backend, must include tests in the automated test suites, and bug fixes should add a test that fails without the fix. Pull requests that add behaviour without tests will not be merged. Pull requests are merged only when the CI checks pass.
+
+Before submitting, run the same checks as CI:
+
+```bash
+cd frontend
+npm run lint
+npx tsc --noEmit
+npm run test:coverage   # Vitest; fails below 90% coverage
+npm run build           # static export to frontend/out
+```
 
 ```bash
 cd frontend
@@ -213,6 +235,10 @@ Tests in [`frontend/tests/`](frontend/tests/) render every page and component wi
 
 Tests in [`backend/tests/`](backend/tests/) cover the URL safety checks and article fetching, the API routes, the LangGraph workflow routing, fact-check claim parsing, LLM reply parsing and vector-store chunking. It also covers article extraction, cleaning and keyword extraction, web search, the full LangGraph pipeline end to end, and [Hypothesis](https://hypothesis.readthedocs.io) property tests (URL safety, chunk IDs, RAG chunking, keyword extraction). Groq, Pinecone, web search and the embedding model are faked, so the suite needs no API keys or network access. CI ([`backend-ci.yml`](.github/workflows/backend-ci.yml)) runs it with coverage on pull requests and pushes to `main` that change `backend/` or the workflow itself.
 
+When writing tests:
+- **Frontend:** coverage counts a new page, component, hook or module automatically, so it needs its own tests. When you start using one of the excluded shadcn/ui primitives, remove it from the exclusion list in [`frontend/vitest.config.mts`](frontend/vitest.config.mts) and test it. Render components with React Testing Library inside the real message catalogs (`renderWithIntl` in [`frontend/tests/helpers/intl.tsx`](frontend/tests/helpers/intl.tsx)), assert what the reader sees and can do, and mock only what jsdom cannot do (shared mocks are in [`frontend/tests/setup.ts`](frontend/tests/setup.ts)). Prefer [fast-check](https://fast-check.dev) property tests where the input space is large.
+- **Backend:** tests must not need API keys or network access. [`backend/tests/conftest.py`](backend/tests/conftest.py) sets placeholder API keys, fakes Pinecone, the embedding model and NLTK downloads, and blocks DNS lookups and outbound connections; use its fixtures (`fake_chat_client` for Groq, `fake_index` for Pinecone, `resolve_hosts` for DNS) and `monkeypatch` for other external calls. Use [Hypothesis](https://hypothesis.readthedocs.io) property tests where the input space is large.
+
 ### Building & Deploying the Frontend
 
 The frontend is a static export (`output: "export"`), so it can be hosted on GitHub Pages:
@@ -224,6 +250,15 @@ npx serve out      # preview locally
 ```
 
 [`deploy-frontend-pages.yml`](.github/workflows/deploy-frontend-pages.yml) deploys `frontend/out` to GitHub Pages on pushes to `main` that change `frontend/` or the workflow itself (it can also be run manually). Set the repository variables `NEXT_PUBLIC_SITE_URL` (planned: `https://perspective.aossie.org`) and `NEXT_PUBLIC_API_URL` to override the defaults. The backend is deployed to Hugging Face Spaces by [`deploy-backend-to-hf.yml`](.github/workflows/deploy-backend-to-hf.yml).
+
+### Code Style & Architecture
+
+- **Next.js App Router:** Use React Server Components by default. Use `"use client"` only for interactive stateful components.
+- **Design System:** Use semantic CSS variables (`bg-background`, `text-foreground`, `bg-card`). Avoid ad-hoc inline dark classes.
+- **Internationalization (i18n):** User-visible strings should be added to catalog files in `frontend/messages/en.json` and `frontend/messages/hi.json`. Use navigation helpers from `frontend/i18n/navigation.ts`.
+- **No magic constants:** the backend URL, endpoints and timeouts live in `frontend/config/api.ts`; the site URL and public pages in `frontend/config/site.ts`.
+- **Static export:** the frontend is deployed to GitHub Pages as static HTML, so do not add server-only features (`redirects()`, route handlers, cookies, middleware).
+- **Zero TODOs Policy:** Ensure all code, documentation, and metadata files contain no remaining `TODO` placeholders.
 
 ---
 
@@ -299,3 +334,9 @@ graph TB
 - **Database Management**: Knowledge of vector databases system.
 
 ---
+
+## Contributing
+
+Please follow AOSSIE's [Contribution Guidelines](CONTRIBUTING.md). Every pull request that adds or changes functionality must add or update tests (see [Testing](#testing)), and your commits must adhere to our [Developer Certificate of Origin](DCO.md).
+
+Discuss the project in the [#perspective](https://discord.com/channels/1022871757289422898/1339226574276268144) channel of the [AOSSIE Discord server](https://discord.gg/hjUhu33uAn) (join the server first; the channel link only opens for members).
