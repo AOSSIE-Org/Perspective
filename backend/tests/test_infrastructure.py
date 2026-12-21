@@ -218,7 +218,8 @@ def test_generation_prompt_fills_in_the_article_sentiment_and_facts():
 
 
 def test_routes_are_mounted_under_api():
-    paths = {route.path for route in app.routes}
+    fastapi_app = app.app if hasattr(app, "app") else app
+    paths = {route.path for route in fastapi_app.routes}
 
     assert {"/api/", "/api/bias", "/api/process", "/api/chat"} <= paths
     assert "/bias" not in paths
