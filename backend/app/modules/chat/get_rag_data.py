@@ -11,9 +11,9 @@ This module:
       retrieve the most relevant matches.
 
 Functions:
-    search_pinecone(query: str, top_k: int = RAG_TOP_K) -> list[dict]:
+    search_pinecone(query, top_k=RAG_TOP_K, *, article_id=None):
         Encodes the input query, searches Pinecone for the most similar
-        vectors, and returns a list of matches with metadata.
+        vectors, and returns matches with metadata. An article ID limits the search to that article.
 
 Environment Variables:
     PINECONE_API_KEY (str): API key for authenticating with Pinecone.
@@ -36,16 +36,21 @@ pc = Pinecone(os.getenv("PINECONE_API_KEY"))
 index = pc.Index(PINECONE_INDEX_NAME)
 
 
-def search_pinecone(query: str, top_k: int = RAG_TOP_K):
+def search_pinecone(query: str, top_k: int = RAG_TOP_K, *, article_id: str | None = None):
     embeddings = embed_query(query)
+    metadata_filter = {"article_id": {"$eq": article_id}} if article_id is not None else None
 
     results = index.query(
-        vector=embeddings, top_k=top_k, include_metadata=True, namespace=PINECONE_NAMESPACE
+        vector=embeddings,
+        top_k=top_k,
+        include_metadata=True,
+        namespace=PINECONE_NAMESPACE,
+        filter=metadata_filter,
     )
 
     matches = []
     for match in results["matches"]:
         matches.append(
-            {"id": match["id"], "score": match["score"], "metadata": match["metadata"]}
+            {"id": match["id"], "score": match["score"], "metadata": match.get("metadata")}
         )
     return matches

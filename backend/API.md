@@ -96,11 +96,12 @@ Same as [`/api/bias`](#post-apibias): `{ "url": "<public http(s) URL>" }`.
 
 ### Response: 200 OK, success
 
-The body is the final workflow state:
+The body contains the final workflow state and the `article_id` used by chat retrieval.
 
 | Field          | Type             | Description |
 |----------------|------------------|-------------|
 | `cleaned_text` | string           | Article text after boilerplate removal |
+| `article_id`   | string           | ID derived from the cleaned text and stored on the article's evidence chunks |
 | `sentiment`    | string           | Lower-cased model label; the model is asked for `positive`, `negative` or `neutral` |
 | `facts`        | array of objects | One entry per verified claim (see below); may be empty |
 | `perspective`  | object           | `{ "reasoning": string, "perspective": string }` |
@@ -120,6 +121,7 @@ Each `facts` entry is the verifier model's JSON reply. The model is asked for th
 ```json
 {
   "cleaned_text": "The city council approved a 40 million dollar transport budget on Monday...",
+  "article_id": "article-0123456789abcde",
   "sentiment": "positive",
   "facts": [
     {
@@ -159,23 +161,24 @@ Errors: [400](#400-bad-request-unsafe-url) for an unsafe URL, [422](#422-unproce
 
 ## `POST /api/chat`
 
-Embeds the message, retrieves the `RAG_TOP_K` (5) closest chunks from Pinecone, and asks `CHAT_MODEL` to answer using only that context. Retrieval is not filtered by article: it searches every analysis stored by `/api/process`.
+Embeds the message, retrieves up to `RAG_TOP_K` (5) chunks from Pinecone, and asks `CHAT_MODEL` to answer using that context. Pass the `article_id` returned by `/api/process` to limit the search to that article. If the article has no usable evidence, the endpoint returns a fallback answer without calling the model. Requests that omit `article_id` search across stored analyses.
 
 ### Request body (`ChatQuery`)
 
-| Field     | Type   | Required | Description        |
-|-----------|--------|----------|--------------------|
-| `message` | string | yes      | The user's question |
+| Field        | Type   | Required | Description                                    |
+|--------------|--------|----------|------------------------------------------------|
+| `message`    | string | yes      | The user's question                            |
+| `article_id` | string | no       | ID returned by `/api/process` for article-specific chat |
 
 ```json
-{ "message": "What do critics say about the transport budget?" }
+{ "message": "What do critics say about the transport budget?", "article_id": "article-0123456789abcde" }
 ```
 
 ### Response: 200 OK
 
 | Field    | Type   | Description         |
 |----------|--------|---------------------|
-| `answer` | string | The model's answer  |
+| `answer` | string | The model's answer or a message explaining that the article has insufficient evidence |
 
 ```json
 { "answer": "Critics say the budget funds new projects but not the maintenance backlog..." }

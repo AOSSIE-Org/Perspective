@@ -3,8 +3,10 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app.modules.chat import llm_processing as chat_llm
 from app.modules.langgraph_nodes.generate_perspective import PerspectiveOutput
 from app.routes import routes
+from app.utils.generate_chunk_id import generate_id
 from main import app
 
 PUBLIC_IP = "93.184.215.14"
@@ -27,7 +29,7 @@ def backend(monkeypatch, resolve_hosts):
     calls = {}
 
     def record(name, result):
-        def fake(*args):
+        def fake(*args, **_kwargs):
             calls[name] = args
             return result
 
@@ -58,6 +60,25 @@ def backend(monkeypatch, resolve_hosts):
     return calls
 
 
+@pytest.fixture
+def article_index(fake_index, monkeypatch):
+    """Apply the requested article filter when the chat route queries the fake index."""
+    query_index = fake_index.query
+
+    def query(**kwargs):
+        result = query_index(**kwargs)
+        metadata_filter = kwargs.get("filter")
+        if metadata_filter:
+            article_id = metadata_filter["article_id"]["$eq"]
+            result["matches"] = [
+                match for match in result["matches"] if match["metadata"].get("article_id") == article_id
+            ]
+        return result
+
+    monkeypatch.setattr(fake_index, "query", query)
+    return fake_index
+
+
 def test_health_check(client):
     response = client.get("/api/")
 
@@ -81,7 +102,18 @@ def test_process_runs_the_workflow_on_the_scraped_article(client, backend):
     body = response.json()
     assert body["perspective"] == {"reasoning": "Why.", "perspective": "What else."}
     assert body["status"] == "success"
+    assert body["article_id"] == generate_id(SCRAPED["cleaned_text"])
     assert backend["workflow"] == (SCRAPED,)
+
+
+def test_process_returns_the_stopped_workflow_result(client, backend, monkeypatch):
+    stopped = {"status": "stopped_due_to_error", "cleaned_text": SCRAPED["cleaned_text"]}
+    monkeypatch.setattr(routes, "run_langgraph_workflow", lambda _: stopped)
+
+    response = client.post("/api/process", json={"url": ARTICLE_URL})
+
+    assert response.status_code == HTTP_OK
+    assert response.json() == stopped
 
 
 def test_chat_answers_from_the_retrieved_context(client, backend):
@@ -91,6 +123,46 @@ def test_chat_answers_from_the_retrieved_context(client, backend):
     assert response.json() == {"answer": "Because of why."}
     assert backend["search"] == ("Why?",)
     assert backend["ask"] == ("Why?", backend["matches"])
+
+
+def test_chat_uses_only_evidence_from_the_requested_article(client, article_index, fake_chat_client, monkeypatch):
+    article_index.matches = [
+        {"id": "b-fact", "score": 0.99, "metadata": {"article_id": "article-b", "explanation": "A ferry terminal."}},
+        {"id": "a-fact", "score": 0.80, "metadata": {"article_id": "article-a", "explanation": "A rail station."}},
+    ]
+    groq = fake_chat_client("A rail station.")
+    monkeypatch.setattr(chat_llm, "client", groq)
+
+    response = client.post("/api/chat", json={"message": "What was approved?", "article_id": "article-a"})
+
+    assert response.status_code == HTTP_OK
+    assert response.json() == {"answer": "A rail station."}
+    [query] = article_index.queries
+    assert query["filter"] == {"article_id": {"$eq": "article-a"}}
+    [request] = groq.requests
+    prompt = request["messages"][1]["content"]
+    assert "A rail station." in prompt
+    assert "A ferry terminal." not in prompt
+
+
+@pytest.mark.parametrize("evidence", [None, {"explanation": " ", "reasoning": 42}], ids=["no matches", "unusable text"])
+def test_chat_skips_generation_without_evidence_for_the_requested_article(
+    client, article_index, fake_chat_client, monkeypatch, evidence
+):
+    article_index.matches = [
+        {"id": "b-fact", "score": 0.99, "metadata": {"article_id": "article-b", "explanation": "A ferry terminal."}},
+    ]
+    if evidence is not None:
+        article_index.matches.append({"id": "a-fact", "score": 0.80, "metadata": {"article_id": "article-a", **evidence}})
+    groq = fake_chat_client("An answer using unrelated evidence.")
+    monkeypatch.setattr(chat_llm, "client", groq)
+
+    response = client.post("/api/chat", json={"message": "What was approved?", "article_id": "article-a"})
+
+    assert response.status_code == HTTP_OK
+    assert response.json() == {"answer": "I couldn't find enough evidence to answer about this article."}
+    assert len(article_index.queries) == 1
+    assert groq.requests == []
 
 
 @pytest.mark.parametrize("path", ["/api/bias", "/api/process"])

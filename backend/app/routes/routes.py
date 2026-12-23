@@ -39,6 +39,7 @@ from app.modules.bias_detection.check_bias import check_bias
 from app.modules.chat.get_rag_data import search_pinecone
 from app.modules.chat.llm_processing import ask_llm
 from app.logging.logging_config import setup_logger
+from app.utils.generate_chunk_id import generate_id
 import asyncio
 import json
 
@@ -53,6 +54,7 @@ class URlRequest(BaseModel):
 
 class ChatQuery(BaseModel):
     message: str
+    article_id: str | None = None
 
 
 @router.get("/")
@@ -83,14 +85,17 @@ async def run_pipelines(request: URlRequest):
     article_text = await asyncio.to_thread(run_scraper_pipeline, (request.url))
     logger.debug(f"Scraper output: {json.dumps(article_text, indent=2, ensure_ascii=False)}")
     data = await asyncio.to_thread(run_langgraph_workflow, (article_text))
+    cleaned_text = data.get("cleaned_text")
+    if data.get("status") == "success" and cleaned_text:
+        return {**data, "article_id": generate_id(cleaned_text)}
     return data
 
 
 @router.post("/chat")
 async def answer_query(request: ChatQuery):
     query = request.message
-    results = search_pinecone(query)
-    answer = ask_llm(query, results)
+    results = search_pinecone(query, article_id=request.article_id)
+    answer = ask_llm(query, results, require_evidence=request.article_id is not None)
     logger.info(f"Chat answer generated: {answer}")
 
     return {"answer": answer}
