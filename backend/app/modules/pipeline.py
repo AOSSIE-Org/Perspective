@@ -67,5 +67,13 @@ def run_scraper_pipeline(url: str) -> dict:
 def run_langgraph_workflow(state: dict):
     """Execute the pre-compiled LangGraph workflow."""
     result = _LANGGRAPH_WORKFLOW.invoke(state)
-    logger.info("LangGraph workflow executed successfully.")
+
+    if result.get("status") == "success":
+        logger.info("LangGraph workflow executed successfully.")
+    else:
+        logger.warning(
+            "LangGraph workflow finished with status: %s",
+            result.get("status", "unknown"),
+        )
+
     return result
