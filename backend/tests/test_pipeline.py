@@ -5,6 +5,7 @@ graph routing, chunking, embedding and storage run for real.
 """
 
 import json
+import logging
 
 import pytest
 import rake_nltk
@@ -184,3 +185,36 @@ def test_store_and_send_skips_the_upsert_when_a_step_yields_nothing(monkeypatch,
 
     assert store_module.store_and_send(state) == {**state, "status": "success"}
     assert fake_index.upserts == []
+
+
+@pytest.mark.parametrize("status", ["success", "stopped_due_to_error"])
+def test_workflow_logs_success_only_for_successful_execution(
+    monkeypatch, caplog, status
+):
+    monkeypatch.setattr(
+        pipeline._LANGGRAPH_WORKFLOW,
+        "invoke",
+        lambda state: {"status": status},
+    )
+
+    with caplog.at_level(logging.INFO, logger=pipeline.__name__):
+        result = pipeline.run_langgraph_workflow({"cleaned_text": ARTICLE})
+
+    assert result == {"status": status}
+
+    success_message = "LangGraph workflow executed successfully."
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == pipeline.__name__
+    ]
+
+    if status == "success":
+        assert success_message in messages
+    else:
+        assert success_message not in messages
+        assert (
+            pipeline.__name__,
+            logging.WARNING,
+            f"LangGraph workflow finished with status: {status}",
+        ) in caplog.record_tuples
