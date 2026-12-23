@@ -163,6 +163,9 @@ def run_fact_verifier_sdk(search_results):
                     parsed = json.loads(content[start_idx : end_idx + 1])
                 else:
                     parsed = json.loads(content)
+                # Keep the input claim and evidence URL even if the model changes them.
+                parsed["original_claim"] = claim
+                parsed["source_link"] = source
             except Exception as parse_err:
                 logger.error(f"LLM JSON parse error: {parse_err}")
                 parsed = {

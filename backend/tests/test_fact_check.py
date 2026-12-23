@@ -1,5 +1,7 @@
 """Tests for the fact-checking pipeline with the claim extractor, web search and verifier faked."""
 
+import json
+
 import pytest
 
 from app.config import MAX_CLAIMS
@@ -216,5 +218,71 @@ def test_verifier_marks_unparseable_replies_as_unverified(monkeypatch, fake_chat
             "explanation": "The verifier response could not be parsed.",
             "original_claim": "Some claim",
             "source_link": "https://news.example/b",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "provenance",
+    [
+        {
+            "original_claim": "A different claim",
+            "source_link": "https://unrelated.example/hallucinated",
+        },
+        {},
+        {"original_claim": None, "source_link": None},
+    ],
+    ids=["changed", "omitted", "null"],
+)
+def test_verifier_keeps_claim_and_source_from_the_search_input(
+    monkeypatch, fake_chat_client, provenance
+):
+    searches = [
+        {
+            "claim": "The bridge opened in March.",
+            "link": "https://news.example/opening",
+        },
+        {"claim": "The bridge cost 40 million.", "link": "https://news.example/budget"},
+    ]
+    judgments = [
+        {"verdict": "True", "explanation": "The opening date matches."},
+        {"verdict": "False", "explanation": "The budget was 60 million."},
+    ]
+    client = fake_chat_client(
+        *(json.dumps({**judgment, **provenance}) for judgment in judgments)
+    )
+    monkeypatch.setattr(llm_processing, "client", client)
+
+    result = llm_processing.run_fact_verifier_sdk(searches)
+
+    assert result["status"] == "success"
+    assert result["verifications"] == [
+        {**judgment, "original_claim": search["claim"], "source_link": search["link"]}
+        for judgment, search in zip(judgments, searches, strict=True)
+    ]
+
+
+@pytest.mark.parametrize("reply", ["null", "[]", '"not an object"'])
+def test_verifier_keeps_input_provenance_for_non_object_json(
+    monkeypatch, fake_chat_client, reply
+):
+    monkeypatch.setattr(llm_processing, "client", fake_chat_client(reply))
+
+    result = llm_processing.run_fact_verifier_sdk(
+        [
+            {
+                "claim": "The bridge opened in March.",
+                "link": "https://news.example/opening",
+            }
+        ]
+    )
+
+    assert result["status"] == "success"
+    assert result["verifications"] == [
+        {
+            "verdict": "Unverified",
+            "explanation": "The verifier response could not be parsed.",
+            "original_claim": "The bridge opened in March.",
+            "source_link": "https://news.example/opening",
         }
     ]
