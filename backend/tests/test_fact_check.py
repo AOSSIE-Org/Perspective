@@ -75,6 +75,75 @@ def test_parses_bulleted_and_numbered_claims_and_drops_headers(pipeline):
         "Ten thousand cars cross it every day.",
     ]
 
+def test_preserves_leading_decimals_and_negative_numbers_in_plain_claims(pipeline):
+    config, _ = pipeline
+    config["claims_output"] = (
+        "3.5 million people were displaced by the floods in 2024.\n"
+        "12.7 billion dollars in aid was approved by parliament.\n"
+        "-3.5% was the change in GDP during the quarter.\n"
+    )
+
+    verifications, error = run_fact_check_pipeline(state())
+
+    assert error is None
+    assert [v["original_claim"] for v in verifications] == [
+        "3.5 million people were displaced by the floods in 2024.",
+        "12.7 billion dollars in aid was approved by parliament.",
+        "-3.5% was the change in GDP during the quarter.",
+    ]
+
+def test_strips_list_markers_before_decimal_and_negative_claims(pipeline):
+    config, _ = pipeline
+    config["claims_output"] = (
+        "1. 3.5 million people were displaced by the floods in 2024.\n"
+        "2) 12.7 billion dollars in aid was approved by parliament.\n"
+        "- -3.5% was the change in GDP during the quarter.\n"
+    )
+
+    verifications, error = run_fact_check_pipeline(state())
+
+    assert error is None
+    assert [v["original_claim"] for v in verifications] == [
+        "3.5 million people were displaced by the floods in 2024.",
+        "12.7 billion dollars in aid was approved by parliament.",
+        "-3.5% was the change in GDP during the quarter.",
+    ]
+
+
+def test_excludes_headers_with_unspaced_markers(pipeline):
+    config, _ = pipeline
+    config["claims_output"] = (
+        "-Here are the verifiable claims:\n"
+        "3.5 million people were displaced by the floods in 2024.\n"
+        "12.7 billion dollars in aid was approved by parliament.\n"
+        "-3.5% was the change in GDP during the quarter.\n"
+    )
+
+    verifications, error = run_fact_check_pipeline(state())
+
+    assert error is None
+    assert [v["original_claim"] for v in verifications] == [
+        "3.5 million people were displaced by the floods in 2024.",
+        "12.7 billion dollars in aid was approved by parliament.",
+        "-3.5% was the change in GDP during the quarter.",
+    ]
+
+def test_strips_unspaced_bullet_and_paren_markers(pipeline):
+    config, _ = pipeline
+    config["claims_output"] = (
+        "•The bridge cost 40 million dollars.\n"
+        "2)The bridge opened in March this year.\n"
+        "3)-3.5% was the change in GDP during the quarter.\n"
+    )
+
+    verifications, error = run_fact_check_pipeline(state())
+
+    assert error is None
+    assert [v["original_claim"] for v in verifications] == [
+        "The bridge cost 40 million dollars.",
+        "The bridge opened in March this year.",
+        "-3.5% was the change in GDP during the quarter.",
+    ]
 
 def test_checks_at_most_the_configured_number_of_claims_in_order(pipeline):
     config, seen = pipeline

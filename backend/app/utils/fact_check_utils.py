@@ -48,9 +48,11 @@ def run_fact_check_pipeline(state):
     claims = []
 
     for line in lines:
-        cleaned = re.sub(r"^(?:(?:\d+[\.\)]|\*|\-|•)\s*)", "", line.strip()).strip()
+        stripped = line.strip()
+        cleaned = re.sub(r"^(?:(?:\d+\.|[\-\*])\s+|(?:\d+\)|•)\s*)", "", stripped).strip()
+        header_candidate = re.sub(r"^(?:(?:\d+[\.\)]|\*|\-|•)\s*)", "", stripped).strip().lower()
         # Filter out meta headers and very short strings
-        if len(cleaned) > MIN_CLAIM_CHARS and not cleaned.lower().startswith(("here are", "extracted claim", "verifiable claim")):
+        if len(cleaned) > MIN_CLAIM_CHARS and not header_candidate.startswith(("here are", "extracted claim", "verifiable claim")):
             claims.append(cleaned)
 
     # If regex/line splitting missed, fallback to top sentences from cleaned_text
