@@ -186,7 +186,10 @@ def test_verifier_reports_api_failures(monkeypatch, fake_chat_client):
 # --- fact-check pipeline and perspective edge cases ------------------------------------------
 
 
-def test_fact_check_pipeline_stops_when_claim_extraction_fails(monkeypatch):
+@pytest.mark.parametrize("incoming_status", ["success", "error"])
+def test_fact_check_pipeline_stops_when_claim_extraction_fails(
+    monkeypatch, incoming_status
+):
     searched = []
     monkeypatch.setattr(
         fact_check_utils,
@@ -196,7 +199,7 @@ def test_fact_check_pipeline_stops_when_claim_extraction_fails(monkeypatch):
     monkeypatch.setattr(fact_check_utils, "search_google", searched.append)
 
     result = fact_check_utils.run_fact_check_pipeline(
-        {"cleaned_text": "A long enough sentence about the new bridge opening.", "status": "error"}
+        {"cleaned_text": "A long enough sentence about the new bridge opening.", "status": incoming_status}
     )
 
     assert result == ([], "Claim extraction failed.")
