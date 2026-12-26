@@ -49,7 +49,7 @@ def run_fact_check_pipeline(state):
 
     for line in lines:
         stripped = line.strip()
-        cleaned = re.sub(r"^(?:(?:\d+[\.\)]|\*|\-|•)\s+)", "", stripped).strip()
+        cleaned = re.sub(r"^(?:(?:\d+\.|[\-\*])\s+|(?:\d+\)|•)\s*)", "", stripped).strip()
         header_candidate = re.sub(r"^(?:(?:\d+[\.\)]|\*|\-|•)\s*)", "", stripped).strip().lower()
         # Filter out meta headers and very short strings
         if len(cleaned) > MIN_CLAIM_CHARS and not header_candidate.startswith(("here are", "extracted claim", "verifiable claim")):

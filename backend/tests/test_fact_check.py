@@ -128,6 +128,23 @@ def test_excludes_headers_with_unspaced_markers(pipeline):
         "-3.5% was the change in GDP during the quarter.",
     ]
 
+def test_strips_unspaced_bullet_and_paren_markers(pipeline):
+    config, _ = pipeline
+    config["claims_output"] = (
+        "•The bridge cost 40 million dollars.\n"
+        "2)The bridge opened in March this year.\n"
+        "3)-3.5% was the change in GDP during the quarter.\n"
+    )
+
+    verifications, error = run_fact_check_pipeline(state())
+
+    assert error is None
+    assert [v["original_claim"] for v in verifications] == [
+        "The bridge cost 40 million dollars.",
+        "The bridge opened in March this year.",
+        "-3.5% was the change in GDP during the quarter.",
+    ]
+
 def test_checks_at_most_the_configured_number_of_claims_in_order(pipeline):
     config, seen = pipeline
     claims = [f"Claim number {i} about the new bridge." for i in range(MAX_CLAIMS + 2)]
