@@ -38,7 +38,7 @@ def _search_single_claim(claim: str):
 def run_fact_check_pipeline(state):
     result = run_claim_extractor_sdk(state)
 
-    if state.get("status") != "success":
+    if state.get("status") != "success" or result.get("status") != "success":
         logger.error("[ERROR] Claim extraction failed.")
         return [], "Claim extraction failed."
 
