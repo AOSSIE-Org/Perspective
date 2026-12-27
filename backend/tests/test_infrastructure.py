@@ -17,7 +17,7 @@ from app.config import (
 )
 from app.logging.logging_config import setup_logger
 from app.utils.prompt_templates import generation_prompt
-from main import app
+from main import app, fastapi_app
 
 # --- setup_logger ---------------------------------------------------------------------
 
@@ -218,7 +218,6 @@ def test_generation_prompt_fills_in_the_article_sentiment_and_facts():
 
 
 def test_routes_are_mounted_under_api():
-    fastapi_app = app.app if hasattr(app, "app") else app
     paths = {route.path for route in fastapi_app.routes}
 
     assert {"/api/", "/api/bias", "/api/process", "/api/chat"} <= paths

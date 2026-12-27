@@ -35,7 +35,7 @@ Health check. Takes no input.
 
 Fetches the article, extracts and cleans its text, and asks the bias model (`BIAS_MODEL`) for a score.
 
-### Request body (`URlRequest`)
+### Request body (`URLRequest`)
 
 | Field | Type   | Required | Description                         |
 |-------|--------|----------|-------------------------------------|
@@ -76,7 +76,7 @@ Failures after the URL check are returned with status 200 and this body:
 
 That message is returned whenever the page yields no text, which includes every fetch failure: a non-2xx status, a redirect to a private address, too many redirects, a body over the size cap, or a timeout. The other messages come from an unparseable model reply (`No parseable score in model response: ...`) or a Groq API error.
 
-Errors: [400](#400-bad-request-unsafe-url) for an unsafe URL, [422](#422-unprocessable-entity-invalid-body) for an invalid body.
+Errors: [400](#400-bad-request-unsafe-url) for an unsafe URL, [400](#400-bad-request-invalid-body) for an invalid body.
 
 ---
 
@@ -90,7 +90,7 @@ Fetches and cleans the article, then runs the LangGraph workflow ([`app/modules/
 4. **Judging** the perspective with a 0 to 100 score (`JUDGE_MODEL`). A score below `PERSPECTIVE_MIN_SCORE` (70) regenerates the perspective, up to `PERSPECTIVE_MAX_RETRIES` (3) attempts in total; the last attempt is returned even if it scores below 70.
 5. **Storage:** the perspective and each fact are embedded (`EMBEDDING_MODEL`) and upserted into the Pinecone index `perspective`, namespace `default`. `/api/chat` searches this data. A storage failure is logged and does not change the response.
 
-### Request body (`URlRequest`)
+### Request body (`URLRequest`)
 
 Same as [`/api/bias`](#post-apibias): `{ "url": "<public http(s) URL>" }`.
 
@@ -153,7 +153,7 @@ If any step fails (for example the article has no text, no search results were f
 }
 ```
 
-Errors: [400](#400-bad-request-unsafe-url) for an unsafe URL, [422](#422-unprocessable-entity-invalid-body) for an invalid body.
+Errors: [400](#400-bad-request-unsafe-url) for an unsafe URL, [400](#400-bad-request-invalid-body) for an invalid body.
 
 ---
 
@@ -181,43 +181,65 @@ Embeds the message, retrieves the `RAG_TOP_K` (5) closest chunks from Pinecone, 
 { "answer": "Critics say the budget funds new projects but not the maintenance backlog..." }
 ```
 
-Errors: [422](#422-unprocessable-entity-invalid-body) for an invalid body; [500](#500-internal-server-error) if Pinecone or Groq fails.
+Errors: [400](#400-bad-request-invalid-body) for an invalid body; [500](#500-internal-server-error) if Pinecone or Groq fails.
 
 ---
 
 ## Errors
 
+All error responses use a consistent JSON envelope with a `trace_id`:
+
+```json
+{
+  "error": "<human-readable message>",
+  "code": "<HTTP_ERROR | VALIDATION_ERROR | INTERNAL_SERVER_ERROR>",
+  "trace_id": "<hex trace id>"
+}
+```
+
 ### 400 Bad Request: unsafe URL
 
-`/api/bias` and `/api/process` check the submitted URL with `validate_public_url` ([`app/modules/scraper/safe_fetch.py`](app/modules/scraper/safe_fetch.py)) before scraping. The body is `{ "detail": "<message>" }`, with one of these messages:
+`/api/bias` and `/api/process` check the submitted URL with `validate_public_url` ([`app/modules/scraper/safe_fetch.py`](app/modules/scraper/safe_fetch.py)) before scraping. `code` is `"HTTP_ERROR"` and `error` is one of these messages:
 
-| `detail` | Cause |
-|----------|-------|
+| `error` | Cause |
+|---------|-------|
 | `Only http and https URLs are allowed.` | Scheme other than `http`/`https`, or no host |
 | `The URL's host could not be resolved.` | DNS lookup failed, or the port is invalid |
 | `The URL points to a private or reserved address.` | Any resolved address is not globally routable (loopback, private, link-local, carrier-grade NAT, reserved, ...) |
 
 ```json
-{ "detail": "The URL points to a private or reserved address." }
+{
+  "error": "The URL points to a private or reserved address.",
+  "code": "HTTP_ERROR",
+  "trace_id": "a1b2c3d4e5f6..."
+}
 ```
 
 Redirects are checked the same way while the page is fetched. A redirect to a private address does not return 400: the fetch fails and the endpoint returns its normal "no text" result (see [`/api/bias`](#response-200-ok-analysis-failed) and [`/api/process`](#response-200-ok-workflow-stopped)).
 
-### 422 Unprocessable Entity: invalid body
+### 400 Bad Request: invalid body
 
-FastAPI's standard validation error, returned when the body is not JSON, a required field is missing, or a field is not a string. `loc` names the offending field.
+Returned by the centralized `RequestValidationError` handler when the body is not JSON, a required field is missing, `url` is not a valid `http`/`https` URL (`HttpUrl`), or `message` is empty/whitespace. Detailed validation errors are written to the server log with the matching `trace_id`.
 
 ```json
 {
-  "detail": [
-    { "type": "missing", "loc": ["body", "url"], "msg": "Field required", "input": {} }
-  ]
+  "error": "Request validation failed.",
+  "code": "VALIDATION_ERROR",
+  "trace_id": "a1b2c3d4e5f6..."
 }
 ```
 
 ### 500 Internal Server Error
 
-An unexpected exception (for example a Pinecone or Groq failure in `/api/chat`) returns status 500 with the plain-text body `Internal Server Error`. Details are in the server log.
+An unexpected exception (for example a Pinecone or Groq failure in `/api/chat`) returns status 500 with a sanitized JSON body. Details and stack trace are written to the server log with the matching `trace_id`.
+
+```json
+{
+  "error": "An unexpected internal server error occurred.",
+  "code": "INTERNAL_SERVER_ERROR",
+  "trace_id": "a1b2c3d4e5f6..."
+}
+```
 
 ---
 

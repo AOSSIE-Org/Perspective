@@ -119,6 +119,7 @@ def test_chat_rejects_malformed_bodies(client, backend, body):
     assert data["error"] == "Request validation failed."
     assert data["code"] == "VALIDATION_ERROR"
     assert data["trace_id"]
+    assert "search" not in backend
 
 
 @pytest.mark.parametrize("path", ["/api/bias", "/api/process"])
@@ -141,30 +142,34 @@ def test_url_endpoints_reject_malformed_bodies(client, backend, path, body):
 
 @pytest.mark.parametrize("path", ["/api/bias", "/api/process"])
 @pytest.mark.parametrize(
-    ("url", "expected_status", "detail"),
+    ("url", "expected_status", "expected_code", "expected_error"),
     [
-        ("ftp://news.example.com/story", HTTP_BAD_REQUEST, None),
-        ("not a url", HTTP_BAD_REQUEST, None),
+        ("ftp://news.example.com/story", HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Request validation failed."),
+        ("not a url", HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Request validation failed."),
         (
             "http://intranet.example.com/admin",
             HTTP_BAD_REQUEST,
+            "HTTP_ERROR",
             "The URL points to a private or reserved address.",
         ),
         (
             "https://unknown-host.example/",
             HTTP_BAD_REQUEST,
+            "HTTP_ERROR",
             "The URL's host could not be resolved.",
         ),
     ],
 )
 def test_url_endpoints_reject_invalid_or_unsafe_urls(
-    client, backend, path, url, expected_status, detail
+    client, backend, path, url, expected_status, expected_code, expected_error
 ):
     response = client.post(path, json={"url": url})
 
     assert response.status_code == expected_status
-    if detail is not None:
-        assert detail in response.text
+    data = response.json()
+    assert data["error"] == expected_error
+    assert data["code"] == expected_code
+    assert data["trace_id"]
     assert "scrape" not in backend
 
 

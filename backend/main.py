@@ -40,7 +40,7 @@ from app.config import CORS_ALLOW_ORIGINS, DEFAULT_PORT, SERVER_HOST
 # Setup logger
 logger = setup_logger(__name__)
 
-app = FastAPI(
+fastapi_app = FastAPI(
     title="Perspective API",
     version="1.0.0",
     description="An API to generate alternative perspectives on biased articles",
@@ -48,7 +48,7 @@ app = FastAPI(
 
 
 # 1. Handle HTTP exceptions
-@app.exception_handler(StarletteHTTPException)
+@fastapi_app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(
     request: Request, exc: StarletteHTTPException
 ):
@@ -66,11 +66,17 @@ async def http_exception_handler(
 
 
 # 2. Handle request validation errors
-@app.exception_handler(RequestValidationError)
+@fastapi_app.exception_handler(RequestValidationError)
 async def validation_exception_handler(
     request: Request, exc: RequestValidationError
 ):
     trace_id = uuid.uuid4().hex
+
+    logger.warning(
+        "Request validation failed. Trace ID: %s, Errors: %s",
+        trace_id,
+        exc.errors(),
+    )
 
     return JSONResponse(
         status_code=400,
@@ -83,7 +89,7 @@ async def validation_exception_handler(
 
 
 # 3. Handle unexpected server errors
-@app.exception_handler(Exception)
+@fastapi_app.exception_handler(Exception)
 async def general_exception_handler(
     request: Request, exc: Exception
 ):
@@ -105,11 +111,11 @@ async def general_exception_handler(
 
 
 # Include API routes
-app.include_router(article_router, prefix="/api", tags=["Articles"])
+fastapi_app.include_router(article_router, prefix="/api", tags=["Articles"])
 
 # Wrap the ASGI application so CORS is applied outside ServerErrorMiddleware.
 app = CORSMiddleware(
-    app=app,
+    app=fastapi_app,
     allow_origins=CORS_ALLOW_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
@@ -119,8 +125,6 @@ app = CORSMiddleware(
 
 if __name__ == "__main__":
     import uvicorn
-
-    port = int(os.environ.get("PORT", DEFAULT_PORT))
 
     port = int(os.environ.get("PORT", DEFAULT_PORT))
     logger.info(f"Server is running on http://localhost:{port}")
