@@ -173,7 +173,7 @@ def test_url_endpoints_reject_invalid_or_unsafe_urls(
     assert "scrape" not in backend
 
 
-def test_unexpected_internal_errors_are_sanitized(monkeypatch, backend):
+def test_unexpected_internal_errors_are_sanitized(monkeypatch, backend) -> None:
     scrape_calls = []
 
     def fail(*args, **kwargs):
@@ -198,3 +198,16 @@ def test_unexpected_internal_errors_are_sanitized(monkeypatch, backend):
     assert data["code"] == "INTERNAL_SERVER_ERROR"
     assert data["trace_id"]
     assert "Sensitive internal details" not in response.text
+
+
+def test_validation_error_logs_omit_rejected_input(client, backend, caplog) -> None:
+    secret_url = "ftp://user:super-secret-token@news.example.com/story"
+    with caplog.at_level("WARNING"):
+        response = client.post("/api/bias", json={"url": secret_url})
+
+    assert response.status_code == HTTP_BAD_REQUEST
+    data = response.json()
+    assert data["code"] == "VALIDATION_ERROR"
+    assert data["trace_id"] in caplog.text
+    assert "super-secret-token" not in caplog.text
+    assert secret_url not in caplog.text

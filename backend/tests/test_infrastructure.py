@@ -235,3 +235,16 @@ def test_cors_preflight_is_allowed_for_configured_origins():
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] in {origin, "*"}
     assert "POST" in response.headers["access-control-allow-methods"]
+
+
+def test_openapi_documents_400_error_response_instead_of_422() -> None:
+    schema = TestClient(app).get("/openapi.json").json()
+    error_schema = schema["components"]["schemas"]["ErrorResponse"]
+
+    assert {"error", "code", "trace_id"} <= set(error_schema["required"])
+    for path in ("/api/bias", "/api/process", "/api/chat"):
+        responses = schema["paths"][path]["post"]["responses"]
+        assert "422" not in responses
+        assert responses["400"]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/ErrorResponse"
+        }

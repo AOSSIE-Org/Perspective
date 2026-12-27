@@ -203,8 +203,7 @@ All error responses use a consistent JSON envelope with a `trace_id`:
 
 | `error` | Cause |
 |---------|-------|
-| `Only http and https URLs are allowed.` | Scheme other than `http`/`https`, or no host |
-| `The URL's host could not be resolved.` | DNS lookup failed, or the port is invalid |
+| `The URL's host could not be resolved.` | DNS lookup failed |
 | `The URL points to a private or reserved address.` | Any resolved address is not globally routable (loopback, private, link-local, carrier-grade NAT, reserved, ...) |
 
 ```json
@@ -219,7 +218,7 @@ Redirects are checked the same way while the page is fetched. A redirect to a pr
 
 ### 400 Bad Request: invalid body
 
-Returned by the centralized `RequestValidationError` handler when the body is not JSON, a required field is missing, `url` is not a valid `http`/`https` URL (`HttpUrl`), or `message` is empty/whitespace. Detailed validation errors are written to the server log with the matching `trace_id`.
+Returned by the centralized `RequestValidationError` handler when the body is not JSON, a required field is missing, `url` fails `HttpUrl` validation (including unsupported schemes such as `ftp://`, invalid ports, or malformed URL syntax), or `message` is empty/whitespace. Safe validation metadata (error type and field location, without raw input values) is written to the server log with the matching `trace_id`.
 
 ```json
 {
