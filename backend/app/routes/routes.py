@@ -31,10 +31,9 @@ Core Components:
 
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, HttpUrl, field_validator
 from app.modules.scraper.safe_fetch import UnsafeURLError, validate_public_url
-from app.modules.pipeline import run_scraper_pipeline
-from app.modules.pipeline import run_langgraph_workflow
+from app.modules.pipeline import run_scraper_pipeline, run_langgraph_workflow
 from app.modules.bias_detection.check_bias import check_bias
 from app.modules.chat.get_rag_data import search_pinecone
 from app.modules.chat.llm_processing import ask_llm
@@ -47,12 +46,19 @@ logger = setup_logger(__name__)
 router = APIRouter()
 
 
-class URlRequest(BaseModel):
-    url: str
+class URLRequest(BaseModel):
+    url: HttpUrl
 
 
 class ChatQuery(BaseModel):
     message: str
+
+    @field_validator("message")
+    @classmethod
+    def validate_message(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Message cannot be empty or contain only whitespace.")
+        return value
 
 
 @router.get("/")
@@ -61,7 +67,7 @@ async def home():
 
 
 async def require_public_url(url: str) -> None:
-    """Reject URLs that are not public http(s) pages before any scraping starts."""
+    """Reject URLs that are not public http(s) pages before scraping starts."""
     try:
         await asyncio.to_thread(validate_public_url, url)
     except UnsafeURLError as e:
@@ -69,20 +75,29 @@ async def require_public_url(url: str) -> None:
 
 
 @router.post("/bias")
-async def bias_detection(request: URlRequest):
-    await require_public_url(request.url)
-    content = await asyncio.to_thread(run_scraper_pipeline, (request.url))
-    bias_score = await asyncio.to_thread(check_bias, (content))
+async def bias_detection(request: URLRequest):
+    url = str(request.url)
+    await require_public_url(url)
+
+    content = await asyncio.to_thread(run_scraper_pipeline, url)
+    bias_score = await asyncio.to_thread(check_bias, content)
+
     logger.info(f"Bias detection result: {bias_score}")
     return bias_score
 
 
 @router.post("/process")
-async def run_pipelines(request: URlRequest):
-    await require_public_url(request.url)
-    article_text = await asyncio.to_thread(run_scraper_pipeline, (request.url))
-    logger.debug(f"Scraper output: {json.dumps(article_text, indent=2, ensure_ascii=False)}")
-    data = await asyncio.to_thread(run_langgraph_workflow, (article_text))
+async def run_pipelines(request: URLRequest):
+    url = str(request.url)
+    await require_public_url(url)
+
+    article_text = await asyncio.to_thread(run_scraper_pipeline, url)
+
+    logger.debug(
+        f"Scraper output: {json.dumps(article_text, indent=2, ensure_ascii=False)}"
+    )
+
+    data = await asyncio.to_thread(run_langgraph_workflow, article_text)
     return data
 
 
@@ -91,6 +106,7 @@ async def answer_query(request: ChatQuery):
     query = request.message
     results = search_pinecone(query)
     answer = ask_llm(query, results)
+
     logger.info(f"Chat answer generated: {answer}")
 
     return {"answer": answer}

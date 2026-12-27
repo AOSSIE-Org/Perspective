@@ -17,7 +17,7 @@ from app.config import (
 )
 from app.logging.logging_config import setup_logger
 from app.utils.prompt_templates import generation_prompt
-from main import app
+from main import app, fastapi_app
 
 # --- setup_logger ---------------------------------------------------------------------
 
@@ -218,7 +218,7 @@ def test_generation_prompt_fills_in_the_article_sentiment_and_facts():
 
 
 def test_routes_are_mounted_under_api():
-    paths = {route.path for route in app.routes}
+    paths = {route.path for route in fastapi_app.routes}
 
     assert {"/api/", "/api/bias", "/api/process", "/api/chat"} <= paths
     assert "/bias" not in paths
@@ -235,3 +235,16 @@ def test_cors_preflight_is_allowed_for_configured_origins():
     assert response.status_code == 200
     assert response.headers["access-control-allow-origin"] in {origin, "*"}
     assert "POST" in response.headers["access-control-allow-methods"]
+
+
+def test_openapi_documents_400_error_response_instead_of_422() -> None:
+    schema = TestClient(app).get("/openapi.json").json()
+    error_schema = schema["components"]["schemas"]["ErrorResponse"]
+
+    assert {"error", "code", "trace_id"} <= set(error_schema["required"])
+    for path in ("/api/bias", "/api/process", "/api/chat"):
+        responses = schema["paths"][path]["post"]["responses"]
+        assert "422" not in responses
+        assert responses["400"]["content"]["application/json"]["schema"] == {
+            "$ref": "#/components/schemas/ErrorResponse"
+        }

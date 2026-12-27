@@ -12,7 +12,6 @@ ARTICLE_URL = "https://news.example.com/story"
 SCRAPED = {"cleaned_text": "Article text long enough to analyse.", "keywords": ["article text"]}
 HTTP_OK = 200
 HTTP_BAD_REQUEST = 400
-HTTP_UNPROCESSABLE = 422
 
 
 @pytest.fixture
@@ -93,38 +92,122 @@ def test_chat_answers_from_the_retrieved_context(client, backend):
     assert backend["ask"] == ("Why?", backend["matches"])
 
 
-@pytest.mark.parametrize("path", ["/api/bias", "/api/process"])
-@pytest.mark.parametrize("body", [{}, {"url": None}, {"url": 123}, {"link": ARTICLE_URL}])
-def test_url_endpoints_reject_malformed_bodies(client, backend, path, body):
-    response = client.post(path, json=body)
-
-    assert response.status_code == HTTP_UNPROCESSABLE
-    assert response.json()["detail"][0]["loc"] == ["body", "url"]
-    assert "scrape" not in backend
-
-
-@pytest.mark.parametrize("body", [{}, {"message": None}, {"query": "Why?"}])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"message": None},
+        {"message": ""},
+        {"message": "   "},
+        {"query": "Why?"},
+    ],
+)
 def test_chat_rejects_malformed_bodies(client, backend, body):
-    response = client.post("/api/chat", json=body)
+    response = client.post(
+        "/api/chat",
+        json=body,
+        headers={"Origin": "https://frontend.example"},
+    )
 
-    assert response.status_code == HTTP_UNPROCESSABLE
-    assert response.json()["detail"][0]["loc"] == ["body", "message"]
+    assert response.status_code == HTTP_BAD_REQUEST
+    assert response.headers["access-control-allow-origin"] in {
+        "https://frontend.example",
+        "*",
+    }
+
+    data = response.json()
+    assert data["error"] == "Request validation failed."
+    assert data["code"] == "VALIDATION_ERROR"
+    assert data["trace_id"]
     assert "search" not in backend
 
 
 @pytest.mark.parametrize("path", ["/api/bias", "/api/process"])
 @pytest.mark.parametrize(
-    ("url", "detail"),
-    [
-        ("ftp://news.example.com/story", "Only http and https URLs are allowed."),
-        ("not a url", "Only http and https URLs are allowed."),
-        ("http://intranet.example.com/admin", "The URL points to a private or reserved address."),
-        ("https://unknown-host.example/", "The URL's host could not be resolved."),
-    ],
+    "body",
+    [{}, {"url": None}, {"url": 123}, {"link": ARTICLE_URL}],
 )
-def test_url_endpoints_reject_unsafe_urls_before_scraping(client, backend, path, url, detail):
-    response = client.post(path, json={"url": url})
+def test_url_endpoints_reject_malformed_bodies(client, backend, path, body):
+    response = client.post(path, json=body)
 
     assert response.status_code == HTTP_BAD_REQUEST
-    assert response.json() == {"detail": detail}
+
+    data = response.json()
+    assert data["error"] == "Request validation failed."
+    assert data["code"] == "VALIDATION_ERROR"
+    assert data["trace_id"]
+
     assert "scrape" not in backend
+
+
+@pytest.mark.parametrize("path", ["/api/bias", "/api/process"])
+@pytest.mark.parametrize(
+    ("url", "expected_status", "expected_code", "expected_error"),
+    [
+        ("ftp://news.example.com/story", HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Request validation failed."),
+        ("not a url", HTTP_BAD_REQUEST, "VALIDATION_ERROR", "Request validation failed."),
+        (
+            "http://intranet.example.com/admin",
+            HTTP_BAD_REQUEST,
+            "HTTP_ERROR",
+            "The URL points to a private or reserved address.",
+        ),
+        (
+            "https://unknown-host.example/",
+            HTTP_BAD_REQUEST,
+            "HTTP_ERROR",
+            "The URL's host could not be resolved.",
+        ),
+    ],
+)
+def test_url_endpoints_reject_invalid_or_unsafe_urls(
+    client, backend, path, url, expected_status, expected_code, expected_error
+):
+    response = client.post(path, json={"url": url})
+
+    assert response.status_code == expected_status
+    data = response.json()
+    assert data["error"] == expected_error
+    assert data["code"] == expected_code
+    assert data["trace_id"]
+    assert "scrape" not in backend
+
+
+def test_unexpected_internal_errors_are_sanitized(monkeypatch, backend) -> None:
+    scrape_calls = []
+
+    def fail(*args, **kwargs):
+        scrape_calls.append(args)
+        raise RuntimeError("Sensitive internal details")
+
+    monkeypatch.setattr(routes, "run_scraper_pipeline", fail)
+
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.post(
+        "/api/bias",
+        json={"url": ARTICLE_URL},
+        headers={"Origin": "https://frontend.example"},
+    )
+
+    assert response.status_code == 500
+    assert response.headers["access-control-allow-origin"] in {"https://frontend.example", "*"}
+    assert scrape_calls == [(ARTICLE_URL,)]
+
+    data = response.json()
+    assert data["error"] == "An unexpected internal server error occurred."
+    assert data["code"] == "INTERNAL_SERVER_ERROR"
+    assert data["trace_id"]
+    assert "Sensitive internal details" not in response.text
+
+
+def test_validation_error_logs_omit_rejected_input(client, backend, caplog) -> None:
+    secret_url = "ftp://user:super-secret-token@news.example.com/story"
+    with caplog.at_level("WARNING"):
+        response = client.post("/api/bias", json={"url": secret_url})
+
+    assert response.status_code == HTTP_BAD_REQUEST
+    data = response.json()
+    assert data["code"] == "VALIDATION_ERROR"
+    assert data["trace_id"] in caplog.text
+    assert "super-secret-token" not in caplog.text
+    assert secret_url not in caplog.text
