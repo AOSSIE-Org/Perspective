@@ -197,7 +197,7 @@ describe("properties", () => {
           const claim = typeof f === "string" ? f : f.claim || f.original_claim || f.explanation || "Verified Claim";
           expect(cards[i].querySelector("p")!.textContent).toBe(claim);
         });
-        if (facts.length === 0) expect(screen.getByText(catalogs.en.AnalyzeResults.claimsVerified)).toBeInTheDocument();
+        if (facts.length === 0) expect(screen.getByText(catalogs.en.AnalyzeResults.noClaimsChecked)).toBeInTheDocument();
       },
       25,
     );

@@ -5,6 +5,7 @@ import axios from "axios";
 import LoadingPage from "@/app/[locale]/analyze/loading/page";
 import ResultsPage from "@/app/[locale]/analyze/results/page";
 import { apiUrl, API_TIMEOUT_MS } from "@/config/api";
+import { FAILED_ANALYSIS } from "@/lib/analysis-status";
 import { renderWithIntl, catalogs } from "./helpers/intl";
 import { nextRouter } from "./helpers/next-navigation";
 
@@ -88,15 +89,28 @@ describe("analyze loading page", () => {
     expect(nextRouter.push).toHaveBeenCalledWith("/en/analyze/results");
   });
 
-  it("stores an error result when the backend fails, so the report can still open", async () => {
+  it("opens the error report right away when the request fails, without storing a bias score", async () => {
     sessionStorage.setItem("articleUrl", article);
+    sessionStorage.setItem("BiasScore", "33");
     post.mockRejectedValue(new Error("502"));
     renderWithIntl(<LoadingPage />);
     await advance(0);
-    expect(JSON.parse(sessionStorage.getItem("analysisResult")!)).toEqual({ error: true });
-    expect(JSON.parse(sessionStorage.getItem("BiasScore")!)).toEqual({ bias_score: 0 });
-    await advance(1200 * 5 + 800);
+    expect(JSON.parse(sessionStorage.getItem("analysisResult")!)).toEqual(FAILED_ANALYSIS);
+    expect(sessionStorage.getItem("BiasScore")).toBeNull();
     expect(nextRouter.push).toHaveBeenCalledWith("/en/analyze/results");
+  });
+
+  it("opens the error report right away when the backend answers 200 with a failed status", async () => {
+    sessionStorage.setItem("articleUrl", article);
+    const failed = { cleaned_text: "text", status: "stopped_due_to_error" };
+    post.mockResolvedValue({ data: failed });
+    renderWithIntl(<LoadingPage />);
+    await advance(0);
+    expect(JSON.parse(sessionStorage.getItem("analysisResult")!)).toEqual(failed);
+    expect(nextRouter.push).toHaveBeenCalledTimes(1);
+    expect(nextRouter.push).toHaveBeenCalledWith("/en/analyze/results");
+    await advance(10_000);
+    expect(nextRouter.push).toHaveBeenCalledTimes(1);
   });
 
   it("stops everything when the reader leaves mid-request", async () => {
@@ -179,22 +193,67 @@ describe("analyze results page", () => {
     expect(screen.getByText(catalogs.en.BiasMeter.highBias)).toBeInTheDocument();
   });
 
-  it("falls back to defaults for a minimal result", () => {
+  it("marks missing values as unavailable instead of inventing them", () => {
     store({});
     renderWithIntl(<ResultsPage />, { locale: "hi" });
     const hi = catalogs.hi.AnalyzeResults;
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(hi.defaultTitle);
-    expect(screen.getByText(hi.defaultPerspective)).toBeInTheDocument();
-    expect(screen.getByText("Neutral")).toBeInTheDocument();
-    expect(screen.getByText(hi.verified.replace("{score}", "85"))).toBeInTheDocument();
-    expect(biasValue()).toBe("45/100");
+    expect(screen.getByText(hi.noPerspective)).toBeInTheDocument();
+    // Bias index, framing and credibility score
+    expect(screen.getAllByText(hi.notAvailable)).toHaveLength(3);
+    expect(screen.queryByText(/\/100$/)).toBeNull();
+    expect(screen.queryByText(/\d+%/)).toBeNull();
     expect(screen.queryByRole("link", { name: /^https?:/ })).toBeNull();
+  });
+
+  it("keeps the report when only the bias check failed", () => {
+    store(
+      { perspective: "The other side.", sentiment: "neutral", score: 0, status: "success" },
+      { status: "error", error_from: "bias_detection", message: "groq unavailable" },
+    );
+    renderWithIntl(<ResultsPage />);
+    expect(screen.getByText("The other side.")).toBeInTheDocument();
+    expect(screen.getByText("0% Verified")).toBeInTheDocument();
+    expect(screen.getAllByText(results.notAvailable)).toHaveLength(1);
+    expect(screen.queryByText(/\/100$/)).toBeNull();
+  });
+
+  describe("failed analysis", () => {
+    const failed = { cleaned_text: "text", status: "stopped_due_to_error" };
+
+    it.each(["en", "hi"] as const)("shows an error instead of a report (%s)", (locale) => {
+      store(failed, { status: "error" }, { articleUrl: "https://example.com/a" });
+      renderWithIntl(<ResultsPage />, { locale });
+      const copy = catalogs[locale].AnalyzeResults;
+      expect(screen.getByRole("alert")).toHaveTextContent(copy.failedDescription);
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(copy.failedTitle);
+      expect(screen.getByRole("link", { name: copy.home })).toHaveAttribute("href", `/${locale}`);
+      expect(screen.queryByText(copy.biasIndex)).toBeNull();
+      expect(screen.queryByText(copy.credibilityScore)).toBeNull();
+    });
+
+    it("retries the same article through the loading page", () => {
+      store(failed, { status: "error" }, { articleUrl: "https://example.com/a" });
+      renderWithIntl(<ResultsPage />);
+      fireEvent.click(screen.getByRole("button", { name: catalogs.en.Error.retry }));
+      expect(sessionStorage.getItem("analysisResult")).toBeNull();
+      expect(sessionStorage.getItem("BiasScore")).toBeNull();
+      expect(sessionStorage.getItem("articleUrl")).toBe("https://example.com/a");
+      expect(nextRouter.push).toHaveBeenCalledWith("/en/analyze/loading");
+    });
+
+    it("offers no retry when the article is unknown", () => {
+      store(FAILED_ANALYSIS);
+      renderWithIntl(<ResultsPage />);
+      expect(screen.getByRole("alert")).toBeInTheDocument();
+      expect(screen.queryByRole("button")).toBeNull();
+    });
   });
 
   it.each([
     [{ perspective: "from object", reasoning: "why" }, "from object"],
     [{ reasoning: "only reasoning" }, "only reasoning"],
-    [{}, results.defaultPerspective],
+    [{}, results.noPerspective],
   ])("reads a structured perspective %j", (perspective, shown) => {
     store({ perspective });
     renderWithIntl(<ResultsPage />);
@@ -203,13 +262,21 @@ describe("analyze results page", () => {
 
   it.each([
     ["a bare number", "33", "33/100"],
-    ["an object without a score", '{"label":"x"}', "45/100"],
-    ["corrupt JSON", "{oops", "45/100"],
     ["zero", '{"bias_score":0}', "0/100"],
   ])("reads the bias score from %s", (_, raw, shown) => {
     store({}, raw);
     renderWithIntl(<ResultsPage />);
     expect(biasValue()).toBe(shown);
+  });
+
+  it.each([
+    ["an object without a score", '{"label":"x"}'],
+    ["corrupt JSON", "{oops"],
+  ])("shows no bias score for %s", (_, raw) => {
+    store({ sentiment: "neutral", score: 80 }, raw);
+    renderWithIntl(<ResultsPage />);
+    expect(screen.queryByText(/\/100$/)).toBeNull();
+    expect(screen.getByText(results.notAvailable)).toBeInTheDocument();
   });
 
   it("lists fact checks with verdicts, and switches between tabs", () => {
@@ -242,11 +309,11 @@ describe("analyze results page", () => {
     expect(screen.getByText(results.synthesizedTitle)).toBeInTheDocument();
   });
 
-  it("says all claims were verified when there are no fact checks", () => {
+  it("says no claims were checked when there are no fact checks", () => {
     store({ facts: [] });
     renderWithIntl(<ResultsPage />);
     fireEvent.click(screen.getByRole("button", { name: "Fact Checks (0)" }));
-    expect(screen.getByText(results.claimsVerified)).toBeInTheDocument();
+    expect(screen.getByText(results.noClaimsChecked)).toBeInTheDocument();
   });
 
   describe("chat", () => {

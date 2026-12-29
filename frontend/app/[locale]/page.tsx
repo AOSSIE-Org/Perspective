@@ -12,6 +12,7 @@ import { LEGAL_PAGES } from "@/config/site";
 import { PresetTopics, type PresetTopic } from "@/components/preset-topics";
 import { GetPerspectiveButton } from "@/components/get-perspective-button";
 import { getPrefillUrl } from "@/lib/prefill-url";
+import { isFailedAnalysis } from "@/lib/analysis-status";
 
 
 const Globe = dynamic(() => import("@/components/globe").then((m) => m.Globe), {
@@ -192,6 +193,15 @@ export default function HomePage() {
         axios.post(apiUrl("process"), { url: targetUrl }, { timeout: API_TIMEOUT_MS.analysis }),
         axios.post(apiUrl("bias"), { url: targetUrl }, { timeout: API_TIMEOUT_MS.analysis }),
       ]);
+
+      // A failed analysis also answers 200: keep the reader here, with the URL still filled in to retry
+      if (isFailedAnalysis(processRes.data)) {
+        clearInterval(stepInterval);
+        setIsAnalyzing(false);
+        setCurrentStepIndex(0);
+        setErrorMsg(t("analysisFailed"));
+        return;
+      }
 
       sessionStorage.setItem("BiasScore", JSON.stringify(biasRes.data));
       sessionStorage.setItem("analysisResult", JSON.stringify(processRes.data));
