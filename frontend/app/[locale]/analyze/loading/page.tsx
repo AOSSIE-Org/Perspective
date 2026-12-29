@@ -57,11 +57,16 @@ export default function LoadingPage() {
       try {
         const [processRes, biasRes] = await Promise.all([
           axios.post(apiUrl("process"), { url: storedUrl }, { timeout: API_TIMEOUT_MS.analysis }),
-          axios.post(apiUrl("bias"), { url: storedUrl }, { timeout: API_TIMEOUT_MS.analysis }),
+          // Without a bias score the rest of the report is still useful
+          axios.post(apiUrl("bias"), { url: storedUrl }, { timeout: API_TIMEOUT_MS.analysis }).catch(() => null),
         ]);
 
         if (cancelled) return;
-        sessionStorage.setItem("BiasScore", JSON.stringify(biasRes.data));
+        if (biasRes) {
+          sessionStorage.setItem("BiasScore", JSON.stringify(biasRes.data));
+        } else {
+          sessionStorage.removeItem("BiasScore");
+        }
         sessionStorage.setItem("analysisResult", JSON.stringify(processRes.data));
 
         // The results page shows the error; skip the animation that ticks off steps that never ran

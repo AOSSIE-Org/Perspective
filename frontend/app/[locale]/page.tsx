@@ -191,7 +191,8 @@ export default function HomePage() {
     try {
       const [processRes, biasRes] = await Promise.all([
         axios.post(apiUrl("process"), { url: targetUrl }, { timeout: API_TIMEOUT_MS.analysis }),
-        axios.post(apiUrl("bias"), { url: targetUrl }, { timeout: API_TIMEOUT_MS.analysis }),
+        // Without a bias score the rest of the report is still useful
+        axios.post(apiUrl("bias"), { url: targetUrl }, { timeout: API_TIMEOUT_MS.analysis }).catch(() => null),
       ]);
 
       // A failed analysis also answers 200: keep the reader here, with the URL still filled in to retry
@@ -203,7 +204,7 @@ export default function HomePage() {
         return;
       }
 
-      sessionStorage.setItem("BiasScore", JSON.stringify(biasRes.data));
+      if (biasRes) sessionStorage.setItem("BiasScore", JSON.stringify(biasRes.data));
       sessionStorage.setItem("analysisResult", JSON.stringify(processRes.data));
 
       // Navigate only on success — schedule after animation completes or immediately if already done

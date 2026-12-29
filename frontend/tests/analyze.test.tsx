@@ -113,6 +113,22 @@ describe("analyze loading page", () => {
     expect(nextRouter.push).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the report when only the bias request fails", async () => {
+    sessionStorage.setItem("articleUrl", article);
+    sessionStorage.setItem("BiasScore", "33");
+    const report = { perspective: "other side", status: "success" };
+    post.mockImplementation(async (url: string) => {
+      if (url.endsWith("/bias")) throw new Error("502");
+      return { data: report };
+    });
+    renderWithIntl(<LoadingPage />);
+    await advance(0);
+    expect(JSON.parse(sessionStorage.getItem("analysisResult")!)).toEqual(report);
+    expect(sessionStorage.getItem("BiasScore")).toBeNull();
+    await advance(1200 * 5 + 800);
+    expect(nextRouter.push).toHaveBeenCalledWith("/en/analyze/results");
+  });
+
   it("stops everything when the reader leaves mid-request", async () => {
     sessionStorage.setItem("articleUrl", article);
     let finish!: () => void;
