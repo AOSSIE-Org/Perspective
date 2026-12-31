@@ -260,8 +260,8 @@
     "biasDescription": "Normalized score based on semantic divergence and ideological framing.",
     "toneReliability": "Tone & Reliability",
     "framing": "Framing",
-    "credibilityScore": "Credibility Score",
-    "verified": "{score}% Verified",
+    "perspectiveQuality": "Perspective quality score",
+    "outOf100": "{score}/100",
     "modelJudge": "Model Judge",
     "footer": "Perspective AI provides algorithmic counter-perspectives for informational and media-literacy purposes."
   },

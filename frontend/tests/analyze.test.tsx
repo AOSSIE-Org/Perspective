@@ -171,9 +171,15 @@ describe("analyze results page", () => {
     for (const [key, value] of Object.entries(extra)) sessionStorage.setItem(key, value);
   }
 
+  function qualityValue() {
+    return screen.getByText(results.perspectiveQuality).nextElementSibling;
+  }
+
   function biasValue() {
-    // The meter's header shows "<score>/100"
-    return screen.getByText(/\/100$/).textContent;
+    // The meter's header shows "<score>/100", as does the perspective quality score
+    const quality = qualityValue();
+    const [bias] = screen.queryAllByText(/\/100$/).filter((element) => element !== quality);
+    return bias?.textContent ?? null;
   }
 
   it("sends readers without a result home and shows the loading state", () => {
@@ -204,7 +210,8 @@ describe("analyze results page", () => {
     expect(screen.getByRole("link", { name: results.home })).toHaveAttribute("href", "/en");
     expect(screen.getByText("The other side.")).toBeInTheDocument();
     expect(screen.getByText("negative")).toBeInTheDocument();
-    expect(screen.getByText("64% Verified")).toBeInTheDocument();
+    expect(qualityValue()).toHaveTextContent(/^64\/100$/);
+    expect(screen.queryByText(/verified/i)).toBeNull();
     expect(biasValue()).toBe("72/100");
     expect(screen.getByText(catalogs.en.BiasMeter.highBias)).toBeInTheDocument();
   });
@@ -215,7 +222,7 @@ describe("analyze results page", () => {
     const hi = catalogs.hi.AnalyzeResults;
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(hi.defaultTitle);
     expect(screen.getByText(hi.noPerspective)).toBeInTheDocument();
-    // Bias index, framing and credibility score
+    // Bias index, framing and perspective quality score
     expect(screen.getAllByText(hi.notAvailable)).toHaveLength(3);
     expect(screen.queryByText(/\/100$/)).toBeNull();
     expect(screen.queryByText(/\d+%/)).toBeNull();
@@ -229,9 +236,9 @@ describe("analyze results page", () => {
     );
     renderWithIntl(<ResultsPage />);
     expect(screen.getByText("The other side.")).toBeInTheDocument();
-    expect(screen.getByText("0% Verified")).toBeInTheDocument();
+    expect(qualityValue()).toHaveTextContent(/^0\/100$/);
     expect(screen.getAllByText(results.notAvailable)).toHaveLength(1);
-    expect(screen.queryByText(/\/100$/)).toBeNull();
+    expect(biasValue()).toBeNull();
   });
 
   describe("failed analysis", () => {
@@ -245,7 +252,7 @@ describe("analyze results page", () => {
       expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(copy.failedTitle);
       expect(screen.getByRole("link", { name: copy.home })).toHaveAttribute("href", `/${locale}`);
       expect(screen.queryByText(copy.biasIndex)).toBeNull();
-      expect(screen.queryByText(copy.credibilityScore)).toBeNull();
+      expect(screen.queryByText(copy.perspectiveQuality)).toBeNull();
     });
 
     it("retries the same article through the loading page", () => {
@@ -291,7 +298,7 @@ describe("analyze results page", () => {
   ])("shows no bias score for %s", (_, raw) => {
     store({ sentiment: "neutral", score: 80 }, raw);
     renderWithIntl(<ResultsPage />);
-    expect(screen.queryByText(/\/100$/)).toBeNull();
+    expect(biasValue()).toBeNull();
     expect(screen.getByText(results.notAvailable)).toBeInTheDocument();
   });
 

@@ -353,9 +353,9 @@ export default function ResultsPage() {
                 <span className="font-semibold text-foreground text-xs capitalize">{sentiment || t("notAvailable")}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-border/30">
-                <span className="text-foreground-muted text-xs">{t("credibilityScore")}</span>
+                <span className="text-foreground-muted text-xs">{t("perspectiveQuality")}</span>
                 {typeof score === "number" ? (
-                  <span className="font-semibold text-success text-xs">{t("verified", { score })}</span>
+                  <span className="font-semibold text-success text-xs">{t("outOf100", { score })}</span>
                 ) : (
                   <span className="font-semibold text-foreground-muted text-xs">{t("notAvailable")}</span>
                 )}
