@@ -7,6 +7,7 @@ import { ArrowLeft, MessageSquare, Shield, CheckCircle2, Sparkles, ExternalLink,
 import BiasMeter from "@/components/bias-meter";
 import axios from "axios";
 import { apiUrl, API_TIMEOUT_MS } from "@/config/api";
+import { isFailedAnalysis } from "@/lib/analysis-status";
 
 
 interface FactItem {
@@ -35,8 +36,10 @@ interface AnalysisResult {
 export default function ResultsPage() {
   const router = useRouter();
   const t = useTranslations("AnalyzeResults");
+  const tError = useTranslations("Error");
   const [analysisData, setAnalysisData] = useState<AnalysisResult | null>(null);
-  const [biasScore, setBiasScore] = useState<number>(45);
+  const [hasFailed, setHasFailed] = useState(false);
+  const [biasScore, setBiasScore] = useState<number | null>(null);
   const [articleUrl, setArticleUrl] = useState<string>("");
   const [topicTitle, setTopicTitle] = useState<string>("");
   const [activeTab, setActiveTab] = useState<"perspective" | "facts" | "chat">("perspective");
@@ -62,15 +65,20 @@ export default function ResultsPage() {
       try {
         const parsed = JSON.parse(storedBias);
         const scoreVal = typeof parsed === "number" ? parsed : parsed?.bias_score;
-        setBiasScore(typeof scoreVal === "number" ? scoreVal : 45);
+        setBiasScore(typeof scoreVal === "number" ? scoreVal : null);
       } catch {
-        setBiasScore(45);
+        setBiasScore(null);
       }
     }
 
     if (storedResult) {
       try {
-        setAnalysisData(JSON.parse(storedResult));
+        const parsed = JSON.parse(storedResult);
+        if (isFailedAnalysis(parsed)) {
+          setHasFailed(true);
+        } else {
+          setAnalysisData(parsed);
+        }
       } catch (e) {
         console.error("Failed to parse analysis result:", e);
       }
@@ -78,6 +86,13 @@ export default function ResultsPage() {
       router.push("/");
     }
   }, [router]);
+
+  function handleRetry() {
+    // The loading page only calls the backend when no result is stored
+    sessionStorage.removeItem("analysisResult");
+    sessionStorage.removeItem("BiasScore");
+    router.push("/analyze/loading");
+  }
 
   async function handleSendMessage(e: React.FormEvent) {
     e.preventDefault();
@@ -109,6 +124,29 @@ export default function ResultsPage() {
     }
   }
 
+  if (hasFailed) {
+    return (
+      <div role="alert" className="flex flex-col items-center justify-center h-full text-center px-4">
+        <h1 className="text-xl sm:text-2xl font-semibold text-foreground mb-3">{t("failedTitle")}</h1>
+        <p className="text-sm text-foreground-muted mb-6 max-w-md">{t("failedDescription")}</p>
+        <div className="flex items-center gap-5">
+          {articleUrl && (
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="px-6 py-2.5 rounded-[4px] bg-primary text-primary-foreground font-semibold text-sm shadow hover:opacity-90 cursor-pointer"
+            >
+              {tError("retry")}
+            </button>
+          )}
+          <Link href="/" className="text-sm font-medium text-foreground-muted hover:text-foreground transition-colors">
+            {t("home")}
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   if (!analysisData) {
     return (
       <div className="flex items-center justify-center h-full">
@@ -120,7 +158,7 @@ export default function ResultsPage() {
     );
   }
 
-  const { facts = [], sentiment, perspective, score = 85 } = analysisData;
+  const { facts = [], sentiment, perspective, score } = analysisData;
 
   return (
     <div className="relative w-full h-full max-w-6xl mx-auto px-4 pt-4 sm:pt-6 pb-3 sm:pb-4 flex flex-col justify-between overflow-hidden select-none">
@@ -209,7 +247,7 @@ export default function ResultsPage() {
                 <div className="text-xs sm:text-sm text-foreground leading-relaxed whitespace-pre-line opacity-95">
                   {(typeof perspective === "object" && perspective !== null
                     ? (perspective as PerspectiveObject).perspective || (perspective as PerspectiveObject).reasoning
-                    : perspective) || t("defaultPerspective")}
+                    : perspective) || t("noPerspective")}
                 </div>
               </div>
             )}
@@ -249,7 +287,7 @@ export default function ResultsPage() {
                     );
                   })
                 ) : (
-                  <p className="text-xs text-foreground-muted opacity-80">{t("claimsVerified")}</p>
+                  <p className="text-xs text-foreground-muted opacity-80">{t("noClaimsChecked")}</p>
                 )}
               </div>
             )}
@@ -295,9 +333,13 @@ export default function ResultsPage() {
         <div className="flex flex-col gap-3 shrink-0 justify-between">
           <div className="p-4 sm:p-5 rounded-2xl border border-border/70 bg-card/60 backdrop-blur-md flex flex-col items-center text-center">
             <h3 className="text-xs font-semibold text-foreground mb-1">{t("biasIndex")}</h3>
-            <div className="scale-85 origin-center">
-              <BiasMeter score={typeof biasScore === "number" ? biasScore : 45} />
-            </div>
+            {biasScore === null ? (
+              <p className="py-6 text-sm font-semibold text-foreground-muted">{t("notAvailable")}</p>
+            ) : (
+              <div className="scale-85 origin-center">
+                <BiasMeter score={biasScore} />
+              </div>
+            )}
             <p className="text-xs text-foreground-muted opacity-80 mt-1 leading-snug">
               {t("biasDescription")}
             </p>
@@ -308,11 +350,15 @@ export default function ResultsPage() {
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between py-1 border-b border-border/30">
                 <span className="text-foreground-muted text-xs">{t("framing")}</span>
-                <span className="font-semibold text-foreground text-xs capitalize">{sentiment || "Neutral"}</span>
+                <span className="font-semibold text-foreground text-xs capitalize">{sentiment || t("notAvailable")}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-border/30">
-                <span className="text-foreground-muted text-xs">{t("credibilityScore")}</span>
-                <span className="font-semibold text-success text-xs">{t("verified", { score })}</span>
+                <span className="text-foreground-muted text-xs">{t("perspectiveQuality")}</span>
+                {typeof score === "number" ? (
+                  <span className="font-semibold text-success text-xs">{t("outOf100", { score })}</span>
+                ) : (
+                  <span className="font-semibold text-foreground-muted text-xs">{t("notAvailable")}</span>
+                )}
               </div>
               <div className="flex justify-between py-1">
                 <span className="text-foreground-muted text-xs">{t("modelJudge")}</span>

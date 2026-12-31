@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import { Globe, Brain, Shield, CheckCircle, Database, Zap } from "lucide-react";
 import axios from "axios";
 import { apiUrl, API_TIMEOUT_MS } from "@/config/api";
+import { FAILED_ANALYSIS, isFailedAnalysis } from "@/lib/analysis-status";
 
 
 export default function LoadingPage() {
@@ -56,16 +57,29 @@ export default function LoadingPage() {
       try {
         const [processRes, biasRes] = await Promise.all([
           axios.post(apiUrl("process"), { url: storedUrl }, { timeout: API_TIMEOUT_MS.analysis }),
-          axios.post(apiUrl("bias"), { url: storedUrl }, { timeout: API_TIMEOUT_MS.analysis }),
+          // Without a bias score the rest of the report is still useful
+          axios.post(apiUrl("bias"), { url: storedUrl }, { timeout: API_TIMEOUT_MS.analysis }).catch(() => null),
         ]);
 
         if (cancelled) return;
-        sessionStorage.setItem("BiasScore", JSON.stringify(biasRes.data));
+        if (biasRes) {
+          sessionStorage.setItem("BiasScore", JSON.stringify(biasRes.data));
+        } else {
+          sessionStorage.removeItem("BiasScore");
+        }
         sessionStorage.setItem("analysisResult", JSON.stringify(processRes.data));
+
+        // The results page shows the error; skip the animation that ticks off steps that never ran
+        if (isFailedAnalysis(processRes.data)) {
+          router.push("/analyze/results");
+          return;
+        }
       } catch {
         if (cancelled) return;
-        sessionStorage.setItem("analysisResult", JSON.stringify({ error: true }));
-        sessionStorage.setItem("BiasScore", JSON.stringify({ bias_score: 0 }));
+        sessionStorage.removeItem("BiasScore");
+        sessionStorage.setItem("analysisResult", JSON.stringify(FAILED_ANALYSIS));
+        router.push("/analyze/results");
+        return;
       }
 
       if (cancelled) return;

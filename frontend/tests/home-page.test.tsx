@@ -173,6 +173,42 @@ describe("analysis request", () => {
     expect(nextRouter.push).not.toHaveBeenCalled();
   });
 
+  it("stays on the page when the backend answers 200 with a failed status, and lets the reader retry", async () => {
+    post.mockImplementation(async (url: string) =>
+      url.endsWith("/bias")
+        ? { data: { status: "error", error_from: "bias_detection", message: "groq unavailable" } }
+        : { data: { cleaned_text: "text", status: "stopped_due_to_error" } },
+    );
+    renderWithIntl(<HomePage />);
+    fireEvent.change(inputs()[0], { target: { value: article } });
+    submit();
+    await advance(5000);
+    expect(screen.getByText(hero.analysisFailed)).toBeInTheDocument();
+    expect(nextRouter.push).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("analysisResult")).toBeNull();
+    expect(sessionStorage.getItem("BiasScore")).toBeNull();
+
+    expect(inputs()[0]).toBeEnabled();
+    expect(inputs()[0].value).toBe(article);
+    submit();
+    expect(post).toHaveBeenCalledTimes(4);
+  });
+
+  it("opens the report without a bias score when only the bias request fails", async () => {
+    const report = { perspective: "other side", status: "success" };
+    post.mockImplementation(async (url: string) => {
+      if (url.endsWith("/bias")) throw new Error("Network Error");
+      return { data: report };
+    });
+    renderWithIntl(<HomePage />);
+    fireEvent.change(inputs()[0], { target: { value: article } });
+    submit();
+    await advance(550 * 5 + 200);
+    expect(JSON.parse(sessionStorage.getItem("analysisResult")!)).toEqual(report);
+    expect(sessionStorage.getItem("BiasScore")).toBeNull();
+    expect(nextRouter.push).toHaveBeenCalledWith("/en/analyze/results");
+  });
+
   it("reports a generic failure for a non-Error rejection", async () => {
     post.mockRejectedValue("timeout");
     renderWithIntl(<HomePage />);
